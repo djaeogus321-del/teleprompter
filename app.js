@@ -435,7 +435,12 @@ function pauseScroll(ended) {
   }
 }
 
-function toggleScroll() { state.scrolling ? pauseScroll(false) : startScroll(true); }
+function toggleScroll() {
+  if (state.scrolling) { pauseScroll(false); return; }
+  // 이어서 재생: 끝까지 간 상태면 처음부터
+  if (el.scriptScroll.scrollTop >= scrollMax() - 2) startScroll(true);
+  else startScroll(false);
+}
 
 function restartScroll() {
   state.scrollPos = 0;
