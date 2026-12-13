@@ -1,4 +1,4 @@
-const CACHE = 'teleprompter-v2';
+const CACHE = 'teleprompter-v3';
 const SHELL = [
   './',
   './index.html',
@@ -36,7 +36,7 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then(res => {
         if (res && res.status === 200) {
           const copy = res.clone();
