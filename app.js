@@ -485,7 +485,17 @@ function drawFrame() {
   if (ctx && vw && vh) {
     const scale = Math.max(c.width / vw, c.height / vh);
     const dw = vw * scale, dh = vh * scale;
-    ctx.drawImage(el.cam, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+    const dx = (c.width - dw) / 2, dy = (c.height - dh) / 2;
+    // 화면에 보이는 그대로(전면 거울 모드) 녹화되도록 캔버스도 반전
+    if (el.cam.classList.contains('mirror')) {
+      ctx.save();
+      ctx.translate(c.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(el.cam, dx, dy, dw, dh);
+      ctx.restore();
+    } else {
+      ctx.drawImage(el.cam, dx, dy, dw, dh);
+    }
   }
   state.drawRaf = requestAnimationFrame(drawFrame);
 }
