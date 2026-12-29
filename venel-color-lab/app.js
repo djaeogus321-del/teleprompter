@@ -1,5 +1,9 @@
 /* =========================================================
-   VENEL COLOR LAB v2.2 — app.js
+   VENEL COLOR LAB v3.2 — app.js
+   통합 진단 (전체/뿌리 · 톤업/톤다운 · 원래 색 맞춤/새치 커버)
+   · 전·후 사진 후보 3점 자동 + 직접 탭/드래그 + 돋보기
+   · 디자이너 직접 선택값 최우선
+   · 1순위 · 2순위 추천 분리
    순수 프론트엔드 · 외부 서버 전송 0 · 사진 분석 100% 브라우저 로컬
    ========================================================= */
 (function () {
@@ -48,39 +52,70 @@
   const LIFT = { virgin: [3, 5, 8], dyed: [0, 3, 6], bleach: [0, 2, 4], black: [0, 1, 2], damaged: [0, 1, 2] };
   const LEVEL_DESC = {
     3: '거의 블랙', 4: '짙은 흑갈색', 5: '어두운 갈색', 6: '어두운 브라운', 7: '중간 갈색',
-    8: '밝은 갈색', 9: '밝은 브라운', 10: '아주 밝은 노랑', 11: '플래티넘 옐로', 12: '아주 연한 레몬'
+    8: '밝은 갈색', 9: '밝은 브라운', 10: '아주 밝은 노랑', 11: '플래티넘 옐로', 12: '아주 연한 레몬', 13: '밝은 플래티넘'
   };
   const OXIDANTS = ['3%', '6%', '9%'];
+
+  // 디자이너 색감(톤) 선택 — VENEL 카탈로그 계열에 정확히 매핑
+  const FAMILIES = [
+    { id: 'NB', label: '내추럴/브라운', short: '내추럴', code: 'NB', dot: '#7A5A47', undertone: 'neutral', tones: ['B-NB'], adj: ['GB', 'M', 'CB'] },
+    { id: 'A', label: '애쉬', short: '애쉬', code: 'A/AB', dot: '#8F8F8A', undertone: 'neutral', tones: ['11', '12', '10', 'B-FG'], adj: ['BP', 'M', 'NB'] },
+    { id: 'R', label: '레드', short: '레드', code: 'R/RB', dot: '#9A3B44', undertone: 'red', tones: ['B-RS', '55', 'B-VR'], adj: ['CB', 'V', 'NB'] },
+    { id: 'CB', label: '카퍼/오렌지', short: '카퍼', code: 'C/CB', dot: '#B26B3A', undertone: 'orange', tones: ['CB'], adj: ['GB', 'NB', 'R'] },
+    { id: 'GB', label: '골드/옐로우', short: '골드', code: 'G/GB', dot: '#B49A5A', undertone: 'yellow', tones: ['B-GB'], adj: ['NB', 'CB', 'M'] },
+    { id: 'M', label: '매트/카키', short: '매트', code: 'M', dot: '#5F6B4E', undertone: 'neutral', tones: ['B-MG', 'MB', 'B-OB', '20'], adj: ['A', 'NB', 'BP'] },
+    { id: 'V', label: '바이올렛/퍼플', short: '바이올렛', code: 'V', dot: '#7A5A8E', undertone: 'neutral', tones: ['60', 'B-VR'], adj: ['R', 'A'] },
+    { id: 'BP', label: '베이지/핑크', short: '베이지', code: 'BP', dot: '#C29A8E', undertone: 'neutral', tones: ['13', 'B-RS'], adj: ['A', 'NB', 'R'] }
+  ];
+  const FAM_BY = {};
+  const FAM_BY_TONE = {};
+  FAMILIES.forEach(function (f) {
+    FAM_BY[f.id] = f;
+    f.tones.forEach(function (tid) { FAM_BY_TONE[tid] = f.id; });
+  });
+  function familyFromTone(toneId) { return FAM_BY_TONE[toneId] || null; }
+  function familyFromUndertone(u) {
+    if (u === 'red') return 'R';
+    if (u === 'orange') return 'CB';
+    if (u === 'yellow') return 'GB';
+    return 'NB';
+  }
 
   /* ---------------------------------------------------------
      1. 상태
   --------------------------------------------------------- */
+  function freshDiag() {
+    return {
+      area: null, sub: null,
+      cur: { source: null, level: 6, undertone: 'neutral', family: 'NB', history: 'virgin', grey: 'none' },
+      tgt: { source: null, level: 8, family: 'NB', forcedCode: null, photoSku: null },
+      lengthLevel: 7, rootLen: 'short', greyAmt: 'low', rootHistory: 'dyed',
+      oxidant: '6%', totalG: 60
+    };
+  }
+  function freshPhotoState() {
+    return { has: false, canvas: null, ctx: null, points: [], gains: null, calibrating: false, last: null, cands: null, activeCand: null, undoStack: [], pid: 1, draggingId: null };
+  }
   const state = {
-    tab: 'home',
-    safety: { allergy: null, patch: null },
+    tab: 'diag',
     nightDismissed: false,
-    beginner: freshBeginnerState(),
-    root: freshRootState(),
-    pro: {
-      hair: { level: 6, history: 'virgin', undertone: 'neutral', grey: 'none' },
-      target: { mode: 'venel', sku: null, match: null },
-      oxidant: '6%', totalG: 60, pickLine: 'base', pickTone: 'B-NB'
-    },
+    diag: freshDiag(),
     mix: { mode: 'g', slots: [{ code: '', val: 0 }, { code: '', val: 0 }, { code: '', val: 0 }, { code: '', val: 0 }], cl13: { on: false, val: 0 }, totalG: 60 },
     atlas: { line: 'all', level: 'all' },
     guideGraph: 'all',
     modalCode: null,
     pendingBlack: null,
     lastPlan: null,
-    lastPlanSource: null
+    lastPlanSource: null,
+    lastPlans: null,
+    rankPlans: null
   };
-
   const timer = { running: false, startAt: null, acc: 0, twoStage: false, gapMin: 10, fired: {} };
   const weigh = { open: false, items: [], done: [] };
 
   const photos = {
-    current: { has: false, canvas: null, ctx: null, points: [], gains: null, calibrating: false },
-    target: { has: false, canvas: null, ctx: null, points: [], gains: null, calibrating: false }
+    current: freshPhotoState(),
+    target: freshPhotoState()
   };
   const PHOTO_W = 360, PHOTO_H = 420;
 
@@ -220,7 +255,6 @@
     if (!w) return '#CFC4B4';
     return rgbToHex(r / w, g / w, b / w);
   }
-  // parts: [{code, pct}] → 정규화된 색소 % 객체
   function blendPigmentsFromCodes(parts) {
     const out = {}; let tot = 0;
     parts.forEach(function (pt) {
@@ -229,7 +263,7 @@
       const pig = tone.pigments || {};
       let has = false;
       for (const k in pig) { if (pig[k]) has = true; }
-      if (!has) return; // CL13 등 색소 미표기
+      if (!has) return;
       tot += pt.pct;
       for (const k in pig) out[k] = (out[k] || 0) + pig[k] * pt.pct;
     });
@@ -258,7 +292,6 @@
     const dark = hslToHex(hsl.h, hsl.s, Math.max(4, hsl.l - 15));
     return 'linear-gradient(155deg, ' + light + ' 0%, ' + hex + ' 48%, ' + dark + ' 100%)';
   }
-  // 탁색(보색 충돌) 경고
   function turbidity(pig) {
     const pairs = [['red', 'green', '빨강 ↔ 초록'], ['blue', 'orange', '파랑 ↔ 주황'], ['yellow', 'purple', '노랑 ↔ 보라']];
     const hits = [];
@@ -289,7 +322,6 @@
     if (level >= 11) return { label: '11레벨', a: 1, b: 2, text: '1 : 2' };
     return { label: '9레벨 이하', a: 1, b: 1, text: '1 : 1' };
   }
-  // SKU 배합 비율: 카탈로그 표기(레벨 기준). VIVID는 카탈로그에 비율 표기 없음 → 제조사 확인 필요
   function skuRatioInfo(sku) {
     if (sku && sku.ratio && sku.level != null) {
       const r = ratioFor(sku.level);
@@ -303,7 +335,23 @@
     const L = clamp(10 + (level - 3) * 8.2, 8, 88);
     return hslToHex(hue, clamp(sat * (level >= 9 ? 0.8 : 1), 10, 70), L);
   }
-  function estimateLevel(l) { return clamp(Math.round(3 + (l - 12) / 78 * 9), 3, 12); }
+  // v3.1 estimateLevel 앵커 — assets/models 실제 스와치 평균 픽셀 밝기(HSL L%) 실측
+  //   3~9LV: BASE 스와치 실측/iMac 참고치 (B3-NB 7.1 · B4-NB 15.1 · B5-NB 20.2 · B6-NB 24.6 · B7-NB 30.4 · B8-NB 37.2 · B9-NB 44.4)
+  //   10~13LV: FASHION 스와치 실측 기준 단조 증가 앵커 (9LV 평균 54.4 · 11LV 66.8 · 13LV 73.1)
+  //   · tools/measure_swatches.py 로 재실측 가능 · 전(前)·후(後) 모두 이 표 하나로 읽는다
+  const LEVEL_ANCHORS = [
+    { lv: 3, l: 7 }, { lv: 4, l: 15 }, { lv: 5, l: 20 }, { lv: 6, l: 25 }, { lv: 7, l: 30 },
+    { lv: 8, l: 37 }, { lv: 9, l: 45 }, { lv: 10, l: 54 }, { lv: 11, l: 64 }, { lv: 12, l: 69 }, { lv: 13, l: 73 }
+  ];
+  function estimateLevel(l) {
+    const A = LEVEL_ANCHORS;
+    if (l <= A[0].l) return A[0].lv;
+    for (let i = 0; i < A.length - 1; i++) {
+      const a = A[i], b = A[i + 1];
+      if (l >= a.l && l <= b.l) return clamp(Math.round(a.lv + (l - a.l) / (b.l - a.l) * (b.lv - a.lv)), 3, 13);
+    }
+    return 13;
+  }
   function estimateUndertone(hsl) {
     if (hsl.s < 10) return 'neutral';
     const h = hsl.h;
@@ -345,11 +393,9 @@
     });
     return best ? best.code : arr[0].code;
   }
-  // 1회 시술 불가 시 현실 대안 1개
   function findAlternative(level, hist, sku) {
     const tone = TONE_BY_ID[sku.toneId];
     const maxDye = Math.min(12, level + (LIFT[hist] || LIFT.dyed)[0]);
-    // 1) 같은 톤에서 1회에 도달 가능한 가장 높은 호수
     let cand = null;
     (SKUS_BY_TONE[sku.toneId] || []).forEach(function (s) {
       if (s.level != null && s.level <= maxDye && s.code !== sku.code) {
@@ -363,7 +409,6 @@
         text: '탈색 없이 지금 ' + level + '레벨 모발에서 1회에 도달 가능한 가장 가까운 밝기예요.'
       };
     }
-    // 2) BASE 톤 대안
     const partnerId = tone.partnerBase || 'B-NB';
     const pTone = TONE_BY_ID[partnerId];
     if (pTone && sku.line !== 'base') {
@@ -383,7 +428,7 @@
     };
   }
 
-  /* buildPlan — 초보/뿌리/전문가 공통 단일 처방 엔진 */
+  /* buildPlan — 전체/뿌리 공통 단일 처방 엔진 (v2.3 로직 유지) */
   function buildPlan(o) {
     const sku = SKU_BY[o.skuCode];
     const tone = TONE_BY_ID[sku.toneId];
@@ -400,19 +445,19 @@
     }
     const reqLevel = sku.level != null ? sku.level : 9;
     const hist = o.history || 'virgin';
-    const level = o.level; // 뿌리 모드에서는 '자란 뿌리(신생모) 레벨'이 넘어옴 → 리프트·경고·LIFT 계산 기준
+    const level = o.level;
     const isRootArea = o.area === 'root';
-    const isRootMode = o.mode === 'root' && isRootArea; // 뿌리 리터치 전용 모드(자란 뿌리 레벨 별도 입력)
-    const isRootBleach = isRootMode && o.rootType === 'bleach'; // 탈색모 뿌리의 자란 뿌리 = 탈색 이력 없는 신생모
-    // 탈색모 뿌리의 밝기·리프트·탈색 필요 계산만 버진모 기준. 손상·색 맞추기 리스크(선배 디자이너 확인)는 hist 그대로 유지
+    const isRootMode = o.mode === 'root' && isRootArea;
+    const isProRoot = o.mode === 'pro' && !isRootArea && !!o.rootType;
+    const rootCtx = isRootMode || isProRoot;
+    const isRootBleach = rootCtx && o.rootType === 'bleach';
     const calcHist = isRootBleach ? 'virgin' : hist;
-    const isGreyCover = isRootArea && o.rootType === 'grey';
-    const lengthLevel = o.lengthLevel != null ? o.lengthLevel : null; // 기염색 기장 밝기 (색 맞추기 참고용)
+    const isGreyCover = rootCtx && o.rootType === 'grey';
+    const lengthLevel = o.lengthLevel != null ? o.lengthLevel : null;
     const plan = bleachPlan(level, calcHist, reqLevel);
     const warnings = [];
     const seniorReasons = [];
 
-    // 색상표 기준 모발 안내
     if (line === 'base') {
       if (o.grey === 'high') {
         warnings.push({ kind: 'info', icon: 'ℹ️', title: 'BASE 색상표는 새치 30% 기준', text: '새치가 30% 이상이면 색상표와 결과가 다를 수 있어요. 선배 디자이너 확인을 권해요.' });
@@ -433,15 +478,13 @@
       }
     }
 
-    // 선배 디자이너 확인 조건 (탈색모 뿌리는 계산 기준과 별개로 손상·색 맞추기 리스크 때문에 항상 유지)
     if (hist === 'bleach' && !isRootBleach) seniorReasons.push('탈색모');
     if (hist === 'black') seniorReasons.push('블랙 염색 이력');
     if (hist === 'damaged') seniorReasons.push('극손상 · 펌 잦음');
     if (o.grey === 'high') seniorReasons.push('새치 30% 이상');
     if (isRootBleach) seniorReasons.push('탈색모 뿌리');
 
-    // 뿌리 모드 — 자란 뿌리(신생모) 레벨 기준 리프트 경고
-    if (isRootMode) {
+    if (rootCtx) {
       if (isRootBleach) {
         warnings.push({ kind: 'info', icon: 'ℹ️', title: '탈색모 뿌리 · 자란 뿌리는 버진모 기준', text: '자란 뿌리(신생모)는 탈색 이력이 없는 새 머리라 밝기·리프트·탈색 필요를 버진모 기준으로 계산했어요. 기염색·탈색 기장의 손상과 색 맞추기 리스크가 있어 선배 디자이너 확인은 그대로 유지해요.' });
       }
@@ -467,7 +510,6 @@
       }
     }
 
-    // 1회 시술 불가 → 대안 1개
     let infeasible = false, alternative = null;
     if (plan.sessions >= 1 || !plan.feasible) {
       infeasible = true;
@@ -475,7 +517,6 @@
       seniorReasons.push('1회 시술로는 목표 밝기 도달이 어려움');
     }
 
-    // 산화제 배지
     if (o.oxidant !== '6%') {
       warnings.push({ kind: 'warn', icon: '⚠️', title: '색상표와 결과가 다를 수 있어요', text: '공식 색상표는 산화제 6%(OX6) 기준이에요. ' + o.oxidant + ' 선택 시 발색이 달라질 수 있고 세부 용도는 제조사 확인 필요예요.' });
     }
@@ -491,11 +532,13 @@
     ]) : [];
 
     return {
-      source: o.area === 'root' ? 'root' : (o.mode || 'beginner'),
-      mode: o.mode || 'beginner',
+      source: o.area === 'root' ? 'root' : (o.mode || 'diag'),
+      mode: o.mode || 'diag',
       area: o.area || 'full',
       rootType: o.rootType || null,
       rootLen: o.rootLen || 'short',
+      rootLevel: o.rootLevel != null ? o.rootLevel : null,
+      rootCtx: rootCtx,
       sku: sku, tone: tone, line: line,
       ratioInfo: ratioInfo,
       oxidant: o.oxidant,
@@ -504,7 +547,7 @@
       reqLevel: reqLevel,
       currentLevel: level,
       lengthLevel: lengthLevel,
-      rootLevelMode: isRootMode,
+      rootLevelMode: rootCtx,
       history: calcHist,
       grey: o.grey,
       undertone: o.undertone || 'neutral',
@@ -520,7 +563,7 @@
   }
 
   /* ---------------------------------------------------------
-     5. 스와치 HTML
+     5. 스와치 HTML · 작은 범용 HTML
   --------------------------------------------------------- */
   function swatchHTML(code, opts) {
     opts = opts || {};
@@ -534,68 +577,29 @@
       (opts.top ? '<span class="sw-top">' + esc(opts.top) + '</span>' : '') +
       '</span>';
   }
-  function levelScaleHTML(act, selected, attrs, maxLevel) {
-    const maxLv = maxLevel || 12;
-    let h = '<div class="level-scale" role="group" aria-label="모발 밝기 레벨">';
-    for (let lv = 3; lv <= maxLv; lv++) {
-      h += '<button type="button" class="level-btn' + (lv === selected ? ' is-active' : '') + '" data-act="' + act + '" data-v="' + lv + '"' + (attrs || '') + ' aria-label="' + lv + '레벨">' +
-        '<i style="background:' + hairHex(lv, 'neutral') + '"></i><b>' + lv + '</b></button>';
-    }
-    return h + '</div>';
-  }
-  function oxidantChipsHTML(act, cur, lock9, extra) {
+  function oxidantChipsHTML(act, cur, lock9) {
     return '<div class="chip-row">' + OXIDANTS.map(function (x) {
       const locked = lock9 && x === '9%';
-      return '<button type="button" class="chip' + (cur === x ? ' is-active' : '') + '" data-act="' + act + '" data-v="' + x + '"' + (locked ? ' disabled aria-disabled="true"' : '') + (extra || '') + '>' +
+      return '<button type="button" class="chip' + (cur === x ? ' is-active' : '') + '" data-act="' + act + '" data-v="' + x + '"' + (locked ? ' disabled aria-disabled="true"' : '') + '>' +
         x + (x === '6%' ? '<small>색상표</small>' : '') + (locked ? ' 🔒' : '') + '</button>';
     }).join('') + '</div>';
   }
-  function totalChipsHTML(act, cur, extra) {
+  function totalChipsHTML(act, cur) {
     return '<div class="chip-row">' + [30, 60, 90].map(function (g) {
-      return '<button type="button" class="chip' + (cur === g ? ' is-active' : '') + '" data-act="' + act + '" data-v="' + g + '"' + (extra || '') + '>' + g + 'g</button>';
+      return '<button type="button" class="chip' + (cur === g ? ' is-active' : '') + '" data-act="' + act + '" data-v="' + g + '">' + g + 'g</button>';
     }).join('') + '</div>';
   }
-  function pickerHTML(prefix, pickLine, pickTone, selectedCode) {
-    const tones = TONES.filter(function (t) { return t.line === pickLine; });
-    let h = '<div class="pick-line-row"><div class="seg" role="group" aria-label="라인 선택">' +
-      ['base', 'fashion', 'vivid'].map(function (ln) {
-        const cnt = SKUS.filter(function (s) { return s.line === ln; }).length;
-        return '<button type="button" class="' + (pickLine === ln ? 'is-active' : '') + '" data-act="' + prefix + '-line" data-v="' + ln + '">' + LINES[ln].name.replace(' TONE', '') + ' <span style="opacity:.55">' + cnt + '</span></button>';
-      }).join('') + '</div></div>';
-
-    h += '<div class="tone-strip" role="group" aria-label="톤 선택">' + tones.map(function (t) {
-      return '<button type="button" class="tone-pick' + (t.id === pickTone ? ' is-active' : '') + '" data-act="' + prefix + '-tone" data-v="' + esc(t.id) + '">' +
-        swatchHTML(t.repCode, { label: '' }) +
-        '<b>' + esc(t.toneCode) + '</b><span>' + esc(t.name) + '</span></button>';
-    }).join('') + '</div>';
-
-    const tone = TONE_BY_ID[pickTone] || tones[0];
-    if (tone) {
-      const inTone = selectedCode && SKU_BY[selectedCode] && SKU_BY[selectedCode].toneId === tone.id;
-      const showCode = inTone ? selectedCode : tone.repCode;
-      h += '<div class="tone-detail">' + swatchHTML(showCode, { label: showCode }) +
-        '<h4>' + esc(tone.toneCode) + ' · ' + esc(tone.name) + '<span class="badge badge-plum">' + esc(LINES[tone.line].name) + '</span>' +
-        (tone.needsCheck ? '<span class="badge badge-check">수치 확인 필요</span>' : '') +
-        (tone.isClear ? '<span class="badge badge-info">명도 조절제</span>' : '') + '</h4>' +
-        '<p>' + esc(tone.hint) + '</p>';
-      if (tone.isClear) {
-        h += '<div class="callout callout-info" style="margin-top:10px"><span class="c-ico">ℹ️</span><div><b class="callout-title">CL13은 명도 조절제예요</b>단독 타깃 컬러로는 쓸 수 없어요. 아래 믹스 계산기의 <b>CL13 전용 슬롯</b>에서 다른 컬러에 섞어 밝기를 조절해 주세요.</div></div>';
-      } else {
-        h += '<div class="shade-row">' + tone.codes.map(function (code) {
-          const s = SKU_BY[code];
-          const tag = s.level != null ? (tone.isClear ? 'CL13' : s.level + '호') : code;
-          return '<button type="button" class="shade-pill' + (selectedCode === code ? ' is-active' : '') + '" data-act="' + prefix + '-shade" data-code="' + esc(code) + '" aria-label="' + esc(code) + '">' +
-            swatchHTML(code, { label: '' }) + '<span>' + esc(tag) + '</span></button>';
-        }).join('') + '</div>';
-        h += '<p class="fine-print" style="margin-top:10px">출시 호수만 표시돼요 · ' + tone.codes.length + '개 호수 · 색상표 기준 : ' + (tone.line === 'base' ? '새치 30% 헤어' : '아주 밝은 틴트 헤어') + '</p>';
-      }
-      h += '</div>';
+  function lvChipsScrollerHTML(act, cur, min, max) {
+    let h = '<div class="lv-chips-scroll" role="group" aria-label="레벨 선택">';
+    for (let lv = min; lv <= max; lv++) {
+      const hex = hairHex(lv, 'neutral'); const c = hexToRgb(hex); const lum = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+      h += '<button type="button" class="lv-pick' + (lv === cur ? ' is-active' : '') + '" data-act="' + act + '" data-v="' + lv + '" style="background:' + hex + ';color:' + (lum > 150 ? '#1C1A18' : '#fff') + '" aria-label="' + lv + '레벨">' + lv + '</button>';
     }
-    return h;
+    return h + '</div>';
   }
 
   /* ---------------------------------------------------------
-     6. 처방 결과 HTML (초보 · 뿌리 공통)
+     6. 처방 결과 HTML
   --------------------------------------------------------- */
   function warningsHTML(plan) {
     let h = '';
@@ -614,25 +618,47 @@
     });
     return h ? '<div class="result-callouts" style="display:grid;gap:10px;margin-top:12px">' + h + '</div>' : '';
   }
-  function resultHeroHTML(sku, topBadge) {
-    const tone = TONE_BY_ID[sku.toneId];
-    return '<div class="result-hero">' + swatchHTML(sku.code, { label: '', eager: true, top: topBadge || '' }) +
-      '<div class="rh-info"><div class="code">' + esc(sku.code) + '</div><div class="nm">' + esc(tone.name) +
-      (sku.level != null ? ' · ' + sku.level + '호' : '') + ' · ' + esc(LINES[sku.line].name) + '</div></div></div>';
+
+  function rankCardHTML(plan, rank, reason) {
+    const sku = plan.sku, tone = plan.tone, r = plan.ratioInfo;
+    const pl = plan.plan || {};
+    // v3.1 UX3: 탈색이 필요한 색은 1순위·2순위 카드 자체에도 탈색 필요 배지 표시
+    const bleach = plan.infeasible
+      ? '<div class="rank-bleach"><span class="badge badge-warn">🧪 탈색 필요</span><span class="rank-bleach-txt">' +
+        (pl.sessions === 1 ? '탈색 1회 선행 후 도포' : pl.sessions === 2 ? '탈색 2회 이상 선행 필요' : '탈색 2회로도 도달 어려움 · 목표 밝기 조정 필요') +
+        '</span></div>'
+      : '';
+    return '<article class="rank-card rank-' + rank + '" data-rank="' + rank + '">' +
+      '<div class="rank-head"><span class="rank-badge rank-badge-' + rank + '">' + (rank === 1 ? '1순위 추천' : '2순위 대안') + '</span>' +
+        '<span class="rank-level">' + (sku.level != null ? sku.level + '레벨 · ' : '') + esc(LINES[sku.line].name.replace(' TONE', '')) + '</span></div>' +
+      bleach +
+      swatchHTML(sku.code, { eager: true, top: rank === 1 ? '1순위' : '2순위' }) +
+      '<div class="rank-code">' + esc(sku.code) + ' <small>' + esc(tone.name) + '</small></div>' +
+      '<p class="rank-reason">' + esc(reason) + '</p>' +
+      '<div class="rank-formula">' +
+        '<span><i>1제</i> ' + esc(sku.code) + ' <b>' + fmtNum(plan.grams.one) + 'g</b></span>' +
+        '<span class="eq">+</span>' +
+        '<span><i>2제</i> 산화제 ' + esc(plan.oxidant) + ' <b>' + fmtNum(plan.grams.two) + 'g</b></span>' +
+        '<span class="eq">=</span><span><b>' + fmtNum(plan.grams.total) + 'g</b></span>' +
+      '</div>' +
+      '<div class="rank-facts"><span>배합 비율 <b>' + (r.known ? esc(r.text) + ' (' + esc(r.label) + ')' : '제조사 확인 필요') + '</b></span>' +
+        '<span>방치 <b>자연 20~30분</b></span></div>' +
+      (plan.grams.assumed ? '<p class="rank-note">※ 카탈로그에 배합 비율 표기 없음 — <b>1:1 임시 적용</b> (제조사 확인 필요)</p>' : '') +
+      (tone.needsCheck ? '<p class="rank-note">※ 성분 수치 확인 필요 컬러예요.</p>' : '') +
+      '<div class="rank-btns">' +
+        '<button type="button" class="btn btn-primary btn-sm" data-act="rank-weigh" data-rank="' + rank + '">🧤 계량 모드</button>' +
+        '<button type="button" class="btn btn-secondary btn-sm" data-act="rank-copy" data-rank="' + rank + '">레시피 복사</button>' +
+      '</div>' +
+    '</article>';
   }
-  function planResultHTML(plan, ctx) {
-    const sku = plan.sku, tone = plan.tone;
-    const r = plan.ratioInfo;
+
+  function planDetailCardHTML(plan, ctx) {
+    const sku = plan.sku, r = plan.ratioInfo;
     const oxidWarn = plan.oxidant !== '6%';
     const ratioText = r.known ? (r.text + ' (' + r.label + ')') : '제조사 확인 필요';
-    const lock9 = ctx === 'root' || plan.area === 'root'; // 뿌리 리터치(초보 포함)에서는 9% 잠금
-    let h = '<div class="result-wrap">';
-    h += resultHeroHTML(sku, ctx === 'root' ? '뿌리 리터치' : '초보 처방');
-    h += warningsHTML(plan);
-
-    // 처방 카드
-    h += '<section class="card rec-card">' +
-      '<div class="card-title"><h3>한 통으로 끝내는 처방</h3><span class="hint">' + (plan.area === 'root' ? '뿌리 리터치' : '전체 염색') + ' · 총 ' + fmtNum(plan.totalG) + 'g</span></div>' +
+    const lock9 = ctx.isRoot;
+    return '<section class="card rec-card">' +
+      '<div class="card-title"><h3>1순위 처방 상세 · ' + esc(sku.code) + '</h3><span class="hint">' + (plan.area === 'root' ? '뿌리 염색' : '전체 염색') + ' · 총 ' + fmtNum(plan.totalG) + 'g</span></div>' +
       '<div class="rec-formula">' +
         '<span class="rec-pill"><span class="k">1제</span><span class="v">' + esc(sku.code) + '</span><span class="g">' + fmtNum(plan.grams.one) + 'g</span></span>' +
         '<span class="rec-plus">+</span>' +
@@ -649,44 +675,66 @@
       '</div>' +
       '<div class="divider"></div>' +
       '<div class="card-title" style="margin-bottom:8px"><h3 style="font-size:13.5px">산화제</h3>' + (lock9 ? '<span class="hint">🔒 뿌리·두피 보호를 위해 9%는 잠겨 있어요</span>' : '<span class="hint">6%가 색상표 기준</span>') + '</div>' +
-      oxidantChipsHTML(ctx === 'root' ? 'r-oxid' : 'b-oxid', plan.oxidant, lock9) +
+      oxidantChipsHTML('diag-oxid', plan.oxidant, lock9) +
       (oxidWarn ? '<p class="fine-print">⚠️ 색상표는 6% 기준이에요. ' + esc(plan.oxidant) + ' 선택 시 결과가 다를 수 있고 세부 용도는 제조사 확인 필요예요.</p>' : '') +
       '<div class="divider"></div>' +
       '<div class="card-title" style="margin-bottom:8px"><h3 style="font-size:13.5px">총량 고정 역산</h3><span class="hint">과다계량 · 흐름 방지</span></div>' +
-      totalChipsHTML(ctx === 'root' ? 'r-total' : 'b-total', plan.totalG) +
+      totalChipsHTML('diag-total', plan.totalG) +
       '<p class="fine-print">목표 총량을 고르면 공식 비율로 1제·2제를 역산해요.' + (r.known ? ' (예: 13레벨 · 60g → 1제 15g + 2제 45g)' : '') + '</p>' +
       '</section>';
+  }
 
-    // 타이머
-    h += timerCardHTML(plan.twoStage, plan.isGreyCover && plan.rootLen === 'long');
-
-    // 뿌리 체크리스트
-    if (plan.area === 'root') {
-      h += '<section class="card">' +
-        '<div class="card-title"><h3>뿌리 리터치 체크리스트</h3><span class="hint">' + esc(plan.rootType === 'grey' ? '새치 커버' : plan.rootType === 'black' ? '검은 뿌리 맞추기' : plan.rootType === 'bleach' ? '탈색모 뿌리' : '뿌리 전용') + ' · 신생모 ' + (plan.rootLen === 'long' ? '2cm 초과' : '1~2cm') + '</span></div>' +
-        '<div class="checklist">' + plan.rootChecklist.map(function (t, i) { return '<div class="check-item"><span class="n">' + (i + 1) + '</span><span>' + t + '</span></div>'; }).join('') + '</div>' +
-        '<div style="margin-top:10px"><span class="badge badge-check">도포 순서: 현장 참고 / 제조사·원장님 확인 필요</span></div>' +
-        (plan.lengthLevel != null
-          ? '<p class="fine-print">색상표 기준 : 자란 뿌리(신생모) ' + plan.currentLevel + '레벨 기준으로 계산 · 기염색 기장 ' + plan.lengthLevel + '레벨은 색 맞추기 참고용이에요.</p>'
-          : '<p class="fine-print">색상표 기준 : 기염색 기장 ' + plan.currentLevel + '레벨 · 뿌리 신생모는 버진모 기준으로 계산했어요.</p>') +
+  function zonesHTML(plan) {
+    const skuCode = plan.sku.code, reqLevel = plan.reqLevel;
+    const lengthLevel = plan.lengthLevel;
+    const calcLevel = plan.currentLevel;
+    const rootCtx = !!plan.rootCtx;
+    const two = !!plan.twoStage; // 뿌리 원래 색 맞춤 + 2cm 초과 → ① 중간 띠 → ② 뿌리
+    const endLevel = lengthLevel != null ? lengthLevel : calcLevel;
+    const endBasis = lengthLevel != null ? ' (기염색 기장 ' + lengthLevel + '레벨 기준)' : '';
+    let endCode = skuCode, endNote = '';
+    if (endLevel > reqLevel) {
+      endCode = pickShadeCode(plan.tone.id, Math.min(endLevel, reqLevel + 1)) || skuCode;
+      endNote = '끝은 이미 목표보다 밝아요 — 같은 톤 ' + endCode + '로 톤다운.' + endBasis;
+    } else if (endLevel < reqLevel) {
+      endNote = '끝은 목표보다 어두워요 — 같은 처방으로 마지막에 도포. 도포 시간 차이는 제조사 확인 필요.' + endBasis;
+    } else {
+      endNote = '끝도 같은 처방으로 마지막에 도포.' + endBasis;
+    }
+    const rootZone = {
+      name: '뿌리 · 신생모', badge: two ? '②' : '①', main: skuCode,
+      tip: two
+        ? '① 중간 띠 다음에 도포 · 두피에서 1cm 띄워 도포 · 체온으로 먼저 발색돼요.'
+        : (rootCtx && plan.isGreyCover ? '뿌리부터 밀착 도포 · 체온으로 먼저 발색돼요.' : '두피에서 1cm 띄워 도포 · 체온으로 먼저 발색돼요.')
+    };
+    const midZone = {
+      name: '중간 · 기염색', badge: two ? '①' : '②', main: skuCode,
+      tip: two
+        ? '먼저 도포 · 두피 1cm 띄우고 중간 띠부터 (타이머 ① 중간 띠 → ② 뿌리).'
+        : '뿌리 도포 후 남은 시간에 맞춰 · 경계선 겹침 금지(띠 방지).'
+    };
+    const endZone = { name: '끝 · 기염색 기장', badge: '③', main: endCode, tip: endNote };
+    function zcard(z) {
+      const zs = SKU_BY[z.main];
+      return '<div class="zone-card" data-zone-badge="' + esc(z.badge) + '"><div class="z-head"><strong>' + esc(z.name) + '</strong><span class="badge badge-plum z-badge">' + esc(z.badge) + '</span></div>' +
+        '<div class="z-body"><b>' + esc(z.main) + '</b>' + (zs && zs.level != null ? ' · ' + zs.level + '호' : '') + ' — ' + esc(z.tip) + '</div></div>';
+    }
+    if (rootCtx) {
+      // v3.1: 뿌리 염색 결과는 뿌리 섹션만 기본 표시 · 중간·끝 안내는 <details> 접힘
+      const orderLine = two
+        ? '<div class="zone-order"><span class="badge badge-plum">① 중간 띠</span><span class="z-arrow">→</span><span class="badge badge-plum">② 뿌리</span><span class="z-arrow">→</span><span class="badge badge-plum">③ 끝</span><span class="hint">타이머 단계와 같은 순서</span></div>'
+        : '';
+      return '<section class="card zones-card " data-root-collapsed="1" data-two-stage="' + (two ? '1' : '0') + '">' +
+        '<div class="card-title"><h3>뿌리 · 중간 · 끝 분리</h3><span class="hint">뿌리 염색 · 도포 순서</span></div>' +
+        orderLine +
+        '<div class="zone-grid zone-grid-root">' + zcard(rootZone) + '</div>' +
+        '<details class="zone-details"><summary>' + (two ? '① 중간 띠 · ③ 끝 안내 펼쳐 보기' : '중간 · 끝 안내 펼쳐 보기') + '</summary>' +
+          '<div class="zone-grid zone-grid-more">' + zcard(midZone) + zcard(endZone) + '</div></details>' +
+        '<div class="zone-order-note"><span class="badge badge-check">도포 순서: 현장 참고 / 제조사·원장님 확인 필요</span></div>' +
         '</section>';
     }
-
-    // 안전 고지
-    h += '<div class="callout callout-plum" style="margin-top:12px"><span class="c-ico">🩹</span><div><b class="callout-title">매번 48시간 전 패치테스트 필수</b>과거 염색 알레르기 이력이 있으면 사용하지 마세요. · (주)브넬 소비자 상담실 1577-9111</div></div>';
-
-    // 버튼
-    h += '<div class="btn-row" style="margin-top:14px">' +
-      '<button type="button" class="btn btn-primary" data-act="copy-plan" data-ctx="' + ctx + '">레시피 복사</button>' +
-      '<button type="button" class="btn btn-secondary" data-act="open-weigh">🧤 계량 모드</button>' +
-      '</div>' +
-      '<div class="btn-row" style="margin-top:10px">' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-act="' + (ctx === 'root' ? 'r-reset' : 'b-reset') + '">처음부터 다시</button>' +
-      '<button type="button" class="btn btn-ghost btn-sm" data-act="' + (ctx === 'root' ? 'r-to-pro' : 'b-to-pro') + '">전문가 모드로 자세히 →</button>' +
-      '</div>' +
-      '<p class="fine-print">※ 실제 발색은 모발 손상도·기염색·산화제 농도·방치 시간에 따라 달라질 수 있어요. 카탈로그에 없는 값은 「제조사 확인 필요」로 표시했어요.</p>';
-    h += '</div>';
-    return h;
+    return '<section class="card zones-card"><div class="card-title"><h3>뿌리 · 중간 · 끝 분리</h3><span class="hint">도포 순서</span></div><div class="zone-grid">' +
+      zcard(rootZone) + zcard(midZone) + zcard(endZone) + '</div></section>';
   }
 
   /* ---------------------------------------------------------
@@ -769,522 +817,962 @@
     if (e >= M30 && !timer.fired.m30) { timer.fired.m30 = true; alerts.push('30분 종료! 애프터 샴푸로 마무리하세요'); }
     if (alerts.length) { toast(alerts[alerts.length - 1]); vibrate([140, 70, 140]); beep(); updateTimerUI(); }
   }
+  function renderTimerGapChips() {
+    $$('[data-act="gap-set"]').forEach(function (c) { c.classList.toggle('is-active', Number(c.dataset.v) === timer.gapMin); });
+  }
 
   /* ---------------------------------------------------------
-     8. 홈
+     8. 사진 분석 (후보 3점 · 다점 · 드래그 · 돋보기)
   --------------------------------------------------------- */
-  function allergyBlocked() { return state.safety.allergy === 'yes'; }
+  const loupe = { el: null, cv: null, ctx: null, read: null, hideTimer: null };
+  function loupeEls() {
+    if (loupe.el) return;
+    loupe.el = $('#loupe'); loupe.cv = $('#loupeCv'); loupe.read = $('#loupeRead');
+    loupe.ctx = loupe.cv ? loupe.cv.getContext('2d') : null;
+  }
+  function showLoupe(side, nx, ny, clientX, clientY) {
+    loupeEls(); if (!loupe.el || !loupe.ctx) return;
+    const st = photos[side]; if (!st || !st.has) return;
+    clearTimeout(loupe.hideTimer);
+    const cw = st.canvas.width, ch = st.canvas.height;
+    const L = 96, Z = 2.7, sw = L / Z;
+    const sx = clamp(nx * cw - sw / 2, 0, Math.max(0, cw - sw));
+    const sy = clamp(ny * ch - sw / 2, 0, Math.max(0, ch - sw));
+    loupe.ctx.imageSmoothingEnabled = true;
+    loupe.ctx.clearRect(0, 0, L, L);
+    loupe.ctx.drawImage(st.canvas, sx, sy, sw, sw, 0, 0, L, L);
+    const c = correctedRGB(st, nx, ny);
+    const hsl = rgbToHsl(c[0], c[1], c[2]);
+    loupe.read.textContent = estimateLevel(hsl.l) + 'LV · ' + rgbToHex(c[0], c[1], c[2]).toUpperCase();
+    const size = 108;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left = clamp(clientX - size / 2, 8, Math.max(8, vw - size - 8));
+    let top = clientY - size - 34;
+    if (top < 8) top = clientY - size - 8;
+    if (top < 8) top = Math.min(vh - size - 8, clientY + 34);
+    loupe.el.style.left = Math.round(left) + 'px';
+    loupe.el.style.top = Math.round(top) + 'px';
+    loupe.el.classList.add('is-on');
+    loupe.el.setAttribute('aria-hidden', 'false');
+  }
+  function hideLoupe(soon) {
+    loupeEls(); if (!loupe.el) return;
+    clearTimeout(loupe.hideTimer);
+    const fn = function () { loupe.el.classList.remove('is-on'); loupe.el.setAttribute('aria-hidden', 'true'); };
+    if (soon) loupe.hideTimer = setTimeout(fn, 180); else fn();
+  }
+
+  function drawCover(ctx, img, cw, ch) {
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    const scale = Math.max(cw / iw, ch / ih);
+    const dw = iw * scale, dh = ih * scale;
+    const dx = -(dw - cw) * 0.5;
+    const dy = dh > ch ? -(dh - ch) * 0.35 : -(dh - ch) * 0.5;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.drawImage(img, dx, dy, dw, dh);
+  }
+  function sampleRGBAt(st, nx, ny) {
+    const cw = st.canvas.width, ch = st.canvas.height;
+    const px = clamp(Math.round(nx * cw), 0, cw - 1);
+    const py = clamp(Math.round(ny * ch), 0, ch - 1);
+    const r = 4;
+    const x0 = Math.max(0, px - r), y0 = Math.max(0, py - r);
+    const w = Math.min(cw, px + r + 1) - x0, h = Math.min(ch, py + r + 1) - y0;
+    const data = st.ctx.getImageData(x0, y0, w, h).data;
+    let R = 0, G = 0, B = 0, n = 0;
+    for (let i = 0; i < data.length; i += 4) { R += data[i]; G += data[i + 1]; B += data[i + 2]; n++; }
+    return [R / n, G / n, B / n];
+  }
+  function correctedRGB(st, nx, ny) {
+    const rgb = sampleRGBAt(st, nx, ny);
+    if (st.gains) {
+      const g = st.gains;
+      return [clamp(rgb[0] * g[0], 0, 255), clamp(rgb[1] * g[1], 0, 255), clamp(rgb[2] * g[2], 0, 255)];
+    }
+    return rgb;
+  }
+  function buildCand(st, kind, nx, ny, raw) {
+    let rgb = raw.slice();
+    if (st.gains) rgb = [clamp(rgb[0] * st.gains[0], 0, 255), clamp(rgb[1] * st.gains[1], 0, 255), clamp(rgb[2] * st.gains[2], 0, 255)];
+    rgb = rgb.map(function (v) { return Math.round(v); });
+    const hsl = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+    return { kind: kind, x: nx, y: ny, raw: raw, rgb: rgb, hex: rgbToHex(rgb[0], rgb[1], rgb[2]), hsl: hsl, level: estimateLevel(hsl.l) };
+  }
+  // v3.1 UX5: 채도가 매우 낮고 지나치게 밝은 두피/배경 계열 픽셀을 후보에서 제외
+  function isScalpOrBgPixel(r, g, b, l) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    const chroma = (mx - mn) / 255;
+    if (chroma < 0.08 && l > 180) return true;  // 매우 낮은 채도 + 지나치게 밝은 두피·배경·흰 종이 계열
+    if (l > 186 && (mx - mn) < 14) return true;   // 흰 종이 · 밝은 무채색 배경
+    return false;
+  }
+  function computeCandidates(st) {
+    const cw = st.canvas.width, ch = st.canvas.height;
+    const img = st.ctx.getImageData(0, 0, cw, ch).data;
+    let px = [];
+    for (let y = 0; y < ch; y += 2) {
+      for (let x = 0; x < cw; x += 2) {
+        const i = (y * cw + x) * 4;
+        const r = img[i], g = img[i + 1], b = img[i + 2];
+        const l = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (l < 8 || l > 228) continue;
+        if (isScalpOrBgPixel(r, g, b, l)) continue;
+        px.push({ x: x, y: y, r: r, g: g, b: b, l: l });
+      }
+    }
+    if (px.length < 80) {
+      // 필터를 유지한 채 중앙 영역만 다시 훑음 (두피·배경이 대부분인 사진)
+      px = [];
+      for (let y = Math.round(ch * 0.15); y < ch * 0.92; y += 3) {
+        for (let x = Math.round(cw * 0.08); x < cw * 0.92; x += 3) {
+          const i = (y * cw + x) * 4;
+          const r = img[i], g = img[i + 1], b = img[i + 2];
+          const l = 0.299 * r + 0.587 * g + 0.114 * b;
+          if (l < 8 || l > 228 || isScalpOrBgPixel(r, g, b, l)) continue;
+          px.push({ x: x, y: y, r: r, g: g, b: b, l: l });
+        }
+      }
+    }
+    if (px.length < 80) {
+      px = [];
+      for (let y = Math.round(ch * 0.15); y < ch * 0.92; y += 3) {
+        for (let x = Math.round(cw * 0.08); x < cw * 0.92; x += 3) {
+          const i = (y * cw + x) * 4;
+          const r = img[i], g = img[i + 1], b = img[i + 2];
+          px.push({ x: x, y: y, r: r, g: g, b: b, l: 0.299 * r + 0.587 * g + 0.114 * b });
+        }
+      }
+    }
+    const sorted = px.slice().sort(function (a, b) { return a.l - b.l; });
+    function quant(p) { return sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor(p * (sorted.length - 1))))].l; }
+    const targets = { dark: quant(0.10), mid: quant(0.50), bright: quant(0.90) };
+    const chosen = [];
+    const cx = cw * 0.5, cy = ch * 0.42;
+    const minSep = Math.max(cw, ch) * 0.22;
+    ['mid', 'bright', 'dark'].forEach(function (kind) {
+      const tl = targets[kind];
+      let best = null, bestScore = Infinity;
+      for (let k = 0; k < px.length; k++) {
+        const p = px[k];
+        const dl = Math.abs(p.l - tl);
+        if (dl > 3) continue;
+        let ok = true;
+        for (let c = 0; c < chosen.length; c++) {
+          const dx = p.x - chosen[c].x, dy = p.y - chosen[c].y;
+          if (dx * dx + dy * dy < minSep * minSep) { ok = false; break; }
+        }
+        if (!ok) continue;
+        const dc = Math.hypot((p.x - cx) * 0.8, p.y - cy);
+        const sc = dc + dl * 5;
+        if (sc < bestScore) { bestScore = sc; best = p; }
+      }
+      if (!best) {
+        for (let k = 0; k < px.length; k++) {
+          const p = px[k];
+          const dl = Math.abs(p.l - tl);
+          if (dl > 10) continue;
+          const dc = Math.hypot((p.x - cx) * 0.8, p.y - cy);
+          const sc = dc + dl * 5;
+          if (sc < bestScore) { bestScore = sc; best = p; }
+        }
+      }
+      if (!best) best = sorted[Math.floor((kind === 'dark' ? 0.1 : kind === 'mid' ? 0.5 : 0.9) * (sorted.length - 1))];
+      chosen.push({ kind: kind, x: best.x, y: best.y, raw: [best.r, best.g, best.b] });
+    });
+    const out = { bright: null, mid: null, dark: null };
+    chosen.forEach(function (c) { out[c.kind] = buildCand(st, c.kind, c.x / cw, c.y / ch, c.raw); });
+    st.cands = out;
+    return out;
+  }
+  function refreshCandsForGains(st) {
+    if (!st.cands) return;
+    ['bright', 'mid', 'dark'].forEach(function (k) {
+      const c = st.cands[k]; if (!c) return;
+      st.cands[k] = buildCand(st, c.kind, c.x, c.y, c.raw);
+    });
+  }
+  function nearestSku(rgb) {
+    let best = null, bestD = Infinity;
+    SKUS.forEach(function (s) {
+      if (s.code === 'CL13') return;
+      const d = deltaE(rgb, hexToRgb(s.hex));
+      if (d < bestD) { bestD = d; best = s; }
+    });
+    return best;
+  }
+  function ptsSnapshot(st) { return st.points.map(function (p) { return { id: p.id, x: p.x, y: p.y, kind: p.kind || 'manual' }; }); }
+  function pushUndo(st) { st.undoStack.push(ptsSnapshot(st)); if (st.undoStack.length > 20) st.undoStack.shift(); }
+  function syncActiveCand(st) {
+    st.activeCand = null;
+    if (st.points.length === 1 && st.cands) {
+      const p = st.points[0];
+      ['bright', 'mid', 'dark'].forEach(function (k) {
+        const c = st.cands[k];
+        if (c && Math.abs(c.x - p.x) < 0.01 && Math.abs(c.y - p.y) < 0.01) st.activeCand = k;
+      });
+    }
+  }
+  function applyAnalysisToDiag(side) {
+    const st = photos[side];
+    if (!st.last) return;
+    const hsl = st.last.hsl;
+    const d = state.diag;
+    if (side === 'current') {
+      if (d.cur.source === 'designer') return;
+      d.cur.source = 'photo';
+      d.cur.level = st.last.level;
+      d.cur.undertone = estimateUndertone(hsl);
+      d.cur.family = familyFromUndertone(d.cur.undertone);
+    } else {
+      if (d.tgt.source === 'designer') return;
+      const best = nearestSku(st.last.rgb);
+      d.tgt.source = 'photo';
+      d.tgt.forcedCode = null;
+      // v3.1: 전(前)·후(後) 같은 밝기 기준(estimateLevel)으로 통일 — 계열·대표 SKU만 ΔE 로 참고 제안
+      d.tgt.level = st.last.level;
+      if (best) {
+        d.tgt.photoSku = best.code;
+        d.tgt.family = familyFromTone(best.toneId) || d.tgt.family || 'NB';
+      } else {
+        d.tgt.family = d.tgt.family || 'NB';
+      }
+    }
+  }
+  // v3.1 UX1: 디자이너가 직접 고른 뒤 사진 분석값으로 바로 되돌리기
+  function revertToPhoto(side) {
+    const st = photos[side];
+    if (!st.has || !st.last) { toast('되돌릴 사진 분석값이 없어요'); return; }
+    const d = state.diag;
+    const hsl = st.last.hsl;
+    if (side === 'current') {
+      d.cur.source = 'photo';
+      d.cur.level = st.last.level;
+      d.cur.undertone = estimateUndertone(hsl);
+      d.cur.family = familyFromUndertone(d.cur.undertone);
+    } else {
+      const best = nearestSku(st.last.rgb);
+      d.tgt.source = 'photo';
+      d.tgt.forcedCode = null;
+      d.tgt.level = st.last.level;
+      if (best) {
+        d.tgt.photoSku = best.code;
+        d.tgt.family = familyFromTone(best.toneId) || d.tgt.family || 'NB';
+      }
+    }
+    refreshAll();
+    toast((side === 'current' ? '현재 머리' : '원하는 머리') + ' · 사진 분석값 ' + st.last.level + '레벨로 되돌렸어요');
+  }
+  function applyPhotoPoints(side) {
+    const st = photos[side];
+    if (!st.has) return;
+    if (!st.points.length) {
+      st.last = null;
+      updatePhotoUI(side);
+      renderDiagDynamic();
+      return;
+    }
+    const singleCand = st.activeCand && st.points.length === 1 && st.points[0].kind === st.activeCand && st.cands && st.cands[st.activeCand];
+    if (singleCand) {
+      // 후보 3점에서 고른 경우: 칩에 표시된 후보 색·레벨과 정확히 일치시킴
+      const cc = st.cands[st.activeCand];
+      st.points[0].rgb = cc.rgb.slice(); st.points[0].hex = cc.hex;
+      st.last = { rgb: cc.rgb.slice(), hex: cc.hex, hsl: cc.hsl, level: cc.level };
+    } else {
+      let R = 0, G = 0, B = 0;
+      st.points.forEach(function (p) {
+        const c = correctedRGB(st, p.x, p.y);
+        p.rgb = c; p.hex = rgbToHex(c[0], c[1], c[2]);
+        R += c[0]; G += c[1]; B += c[2];
+      });
+      const n = st.points.length;
+      const rgb = [Math.round(R / n), Math.round(G / n), Math.round(B / n)];
+      const hsl = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+      st.last = { rgb: rgb, hex: rgbToHex(rgb[0], rgb[1], rgb[2]), hsl: hsl, level: estimateLevel(hsl.l) };
+    }
+    applyAnalysisToDiag(side);
+    updatePhotoUI(side);
+    renderDiagDynamic();
+  }
+  function selectCand(side, kind) {
+    const st = photos[side];
+    if (!st.has) { toast('먼저 사진을 올려 주세요'); return; }
+    const c = st.cands && st.cands[kind]; if (!c) return;
+    pushUndo(st);
+    st.points = [{ id: st.pid++, x: c.x, y: c.y, kind: kind }];
+    st.activeCand = kind;
+    applyPhotoPoints(side);
+    const overridden = (side === 'current' && state.diag.cur.source === 'designer') || (side === 'target' && state.diag.tgt.source === 'designer');
+    toast((kind === 'bright' ? '밝은 곳' : kind === 'mid' ? '중간' : '어두운 곳') + ' 후보 ' + c.level + '레벨 선택' + (overridden ? ' · 디자이너 선택값은 유지돼요' : ''));
+  }
+  function deletePoint(side, id) {
+    const st = photos[side]; if (!st.has) return;
+    const idx = st.points.findIndex(function (p) { return p.id === id; });
+    if (idx < 0) return;
+    pushUndo(st);
+    st.points.splice(idx, 1);
+    syncActiveCand(st);
+    applyPhotoPoints(side);
+    toast(st.points.length ? '점을 하나 삭제했어요' : '점을 모두 지웠어요 — 사진을 탭하거나 후보를 고르세요');
+  }
+  function undoPhoto(side) {
+    const st = photos[side]; if (!st.has) return;
+    if (!st.undoStack.length) { toast('되돌릴 점이 없어요'); return; }
+    st.points = st.undoStack.pop();
+    syncActiveCand(st);
+    applyPhotoPoints(side);
+    toast('직전 상태로 되돌렸어요');
+  }
+  function loadPhotoTo(side, file) {
+    if (!file) return;
+    if (file.type && file.type.indexOf('image/') !== 0) { toast('이미지 파일(JPG·PNG 등)만 올릴 수 있어요'); return; }
+    const st = photos[side];
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = function () {
+      drawCover(st.ctx, img, PHOTO_W, PHOTO_H);
+      URL.revokeObjectURL(url);
+      st.has = true; st.points = []; st.gains = null; st.calibrating = false; st.last = null;
+      st.undoStack = []; st.activeCand = null; st.pid = 1; st.draggingId = null;
+      st.canvas.hidden = false;
+      $('#drop-' + side).classList.add('has-photo');
+      $('#reset-' + side).hidden = false;
+      const wb = $('[data-act="photo-white"][data-side="' + side + '"]'); if (wb) wb.classList.remove('is-on');
+      computeCandidates(st);
+      const mid = st.cands && st.cands.mid;
+      if (mid) {
+        st.points = [{ id: st.pid++, x: mid.x, y: mid.y, kind: 'mid' }];
+        st.activeCand = 'mid';
+      }
+      applyPhotoPoints(side);
+      const overridden = (side === 'current' && state.diag.cur.source === 'designer') || (side === 'target' && state.diag.tgt.source === 'designer');
+      toast(overridden
+        ? '사진은 참고용으로 읽었어요 · 디자이너 선택값이 계속 우선 적용돼요'
+        : (side === 'current' ? '현재 머리 사진을 읽었어요 · 후보 3점 중 하나를 고르거나 직접 탭해 보세요' : '원하는 머리 사진을 읽었어요 · 후보 3점 중 하나를 고르거나 직접 탭해 보세요'));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); toast('사진을 불러오지 못했어요. 다른 사진을 선택해 주세요.'); };
+    img.src = url;
+  }
+  function dotsHTML(side) {
+    const st = photos[side];
+    let h = '';
+    if (st.has && st.cands) {
+      ['bright', 'mid', 'dark'].forEach(function (k) {
+        const c = st.cands[k]; if (!c) return;
+        const label = k === 'bright' ? '빛' : k === 'mid' ? '중간' : '그림자';
+        h += '<button type="button" class="cand-dot k-' + k + (st.activeCand === k ? ' is-active' : '') + '" data-act="cand-pick" data-side="' + side + '" data-cand="' + k + '" style="left:' + (c.x * 100).toFixed(1) + '%;top:' + (c.y * 100).toFixed(1) + '%" aria-label="' + label + ' 후보 ' + c.level + '레벨">' +
+          '<i style="background:' + c.hex + '"></i><span>' + label + '</span></button>';
+      });
+    }
+    st.points.forEach(function (p, i) {
+      const col = p.hex || '#888888';
+      h += '<button type="button" class="photo-dot' + (p.id === st.draggingId ? ' is-dragging' : '') + '" data-id="' + p.id + '" style="left:' + (p.x * 100).toFixed(1) + '%;top:' + (p.y * 100).toFixed(1) + '%;background:' + col + '" aria-label="' + (i + 1) + '번 샘플 점 · 끌어서 이동">' + (i + 1) + '</button>';
+    });
+    return h;
+  }
+  function updateDots(side) {
+    const dots = $('#dots-' + side);
+    if (dots) dots.innerHTML = dotsHTML(side);
+  }
+  function updatePhotoUI(side) {
+    const st = photos[side];
+    updateDots(side);
+    const candBox = $('#cands-' + side);
+    if (candBox) {
+      if (!st.has || !st.cands) candBox.innerHTML = '';
+      else {
+        const defs = [['bright', '밝은 곳'], ['mid', '중간'], ['dark', '어두운 곳']];
+        candBox.innerHTML = defs.map(function (dd) {
+          const c = st.cands[dd[0]]; if (!c) return '';
+          return '<button type="button" class="cand-chip' + (st.activeCand === dd[0] ? ' is-active' : '') + '" data-act="cand-pick" data-side="' + side + '" data-cand="' + dd[0] + '"><i style="background:' + c.hex + '"></i>' + dd[1] + ' <b>' + c.level + 'LV</b></button>';
+        }).join('');
+      }
+    }
+    const ptRow = $('#ptrow-' + side);
+    if (ptRow) {
+      if (!st.has) ptRow.innerHTML = '';
+      else {
+        const chips = st.points.map(function (p, i) {
+          const lv = p.rgb ? estimateLevel(rgbToHsl(p.rgb[0], p.rgb[1], p.rgb[2]).l) : '–';
+          return '<button type="button" class="pt-chip" data-act="pt-del" data-side="' + side + '" data-id="' + p.id + '" aria-label="' + (i + 1) + '번 점 삭제"><i style="background:' + (p.hex || '#888') + '"></i>' + ['①', '②', '③', '④', '⑤'][i] + ' ' + lv + 'LV <b>×</b></button>';
+        }).join('');
+        ptRow.innerHTML = chips + '<button type="button" class="mini-btn pt-undo" data-act="photo-undo" data-side="' + side + '"' + (st.undoStack.length ? '' : ' disabled') + '>↩ 되돌리기</button>' +
+          (st.points.length ? '<span class="pt-hint">원을 끌어 이동</span>' : '<span class="pt-hint">사진을 탭하거나 후보를 고르세요</span>');
+      }
+    }
+    const chip = $('#chip-' + side), rt = $('#rt-' + side);
+    if (!chip || !rt) return;
+    const d = state.diag;
+    const dsel = side === 'current' ? d.cur : d.tgt;
+    const fam = FAM_BY[dsel.family] || FAM_BY.NB;
+    if (!st.has && dsel.source !== 'designer') {
+      chip.style.background = 'var(--bg-2)';
+      rt.innerHTML = side === 'current' ? '사진을 올리면 <b>밝기 레벨</b>과 <b>언더톤</b>을 읽어요.' : '사진을 올리거나 아래에서 <b>디자이너 선택</b>을 고르세요.';
+      return;
+    }
+    if (dsel.source === 'designer') chip.style.background = fam.dot;
+    else if (st.last) chip.style.background = st.last.hex;
+    else chip.style.background = 'var(--bg-2)';
+    if (dsel.source === 'designer') {
+      if (side === 'current') {
+        rt.innerHTML = '<b>' + dsel.level + '레벨</b> · ' + esc(fam.label) + ' <span class="src-badge src-designer" style="margin-left:2px">디자이너 선택값 적용 중</span><br><span style="color:var(--ink-3)">사진 분석값보다 우선 적용' + (st.last ? ' · 사진 분석 ' + st.last.level + 'LV는 참고값' : '') + '</span>';
+      } else {
+        const pv = previewSkuFor(fam.id, dsel.level);
+        rt.innerHTML = '<b>' + dsel.level + '레벨</b> · ' + esc(fam.label) + (pv ? ' → <b>' + esc(pv.code) + '</b>' : '') + ' <span class="src-badge src-designer" style="margin-left:2px">디자이너 선택값 적용 중</span><br><span style="color:var(--ink-3)">사진 분석값보다 우선 적용' + (st.last ? ' · 사진 분석 ' + st.last.level + 'LV는 참고값' : '') + '</span>';
+      }
+      return;
+    }
+    if (!st.last) {
+      chip.style.background = 'var(--bg-2)';
+      if (side === 'current') rt.innerHTML = '<b>' + dsel.level + '레벨</b> · ' + esc(UNDERTONE[dsel.undertone].label) + ' <span class="src-badge src-none" style="margin-left:2px">사진 분석값 없음</span>';
+      else rt.innerHTML = '<b>' + dsel.level + '레벨</b> · ' + esc(fam.label) + ' <span class="src-badge src-none" style="margin-left:2px">사진 분석값 없음</span>';
+      return;
+    }
+    const nPts = st.points.length;
+    const chosenTxt = st.activeCand ? { bright: '밝은 곳', mid: '중간', dark: '어두운 곳' }[st.activeCand] : null;
+    const avgTxt = chosenTxt ? ('<b>' + chosenTxt + ' 후보</b>') : ('<b>' + nPts + '곳 평균</b>');
+    if (side === 'current') {
+      rt.innerHTML = avgTxt + ' · 밝기 <b>' + st.last.level + '레벨</b> · ' + esc(UNDERTONE[dsel.undertone].label) + ' <span class="src-badge src-photo" style="margin-left:2px">사진 분석값 제안</span>' +
+        (st.gains ? ' · 흰 종이 보정' : '');
+    } else {
+      // v3.2: 사진 분석 카드에는 추정 제품명(코드) 없이 추정 레벨·색감만 표시 — 추천 1순위 제품명과 충돌하지 않게
+      rt.innerHTML = avgTxt + ' · 추정 <b>' + st.last.level + '레벨</b> · ' + esc(fam.label) + ' <span class="src-badge src-photo" style="margin-left:2px">사진 분석값 제안</span>' + (st.gains ? ' · 보정' : '');
+    }
+  }
+  function bindDots(side) {
+    const st = photos[side];
+    const dotsEl = $('#dots-' + side);
+    if (!dotsEl) return;
+    let drag = null;
+    dotsEl.addEventListener('pointerdown', function (e) {
+      const dot = e.target.closest('.photo-dot');
+      if (!dot || !st.has) return;
+      e.preventDefault();
+      const id = Number(dot.dataset.id);
+      const pt = st.points.find(function (p) { return p.id === id; });
+      if (!pt) return;
+      pushUndo(st);
+      drag = { id: id, pid: e.pointerId };
+      try { dotsEl.setPointerCapture(e.pointerId); } catch (err) {}
+      pt.kind = 'manual';
+      st.activeCand = null;
+      st.draggingId = id;
+      showLoupe(side, pt.x, pt.y, e.clientX, e.clientY);
+      updateDots(side);
+    });
+    dotsEl.addEventListener('pointermove', function (e) {
+      if (!drag || e.pointerId !== drag.pid) return;
+      const rect = st.canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      e.preventDefault();
+      const nx = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+      const ny = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+      const pt = st.points.find(function (p) { return p.id === drag.id; });
+      if (!pt) return;
+      pt.x = nx; pt.y = ny;
+      showLoupe(side, nx, ny, e.clientX, e.clientY);
+      applyPhotoPoints(side);
+    });
+    function endDrag(e) {
+      if (!drag || e.pointerId !== drag.pid) return;
+      drag = null;
+      st.draggingId = null;
+      try { dotsEl.releasePointerCapture(e.pointerId); } catch (err) {}
+      hideLoupe(true);
+      updateDots(side);
+    }
+    dotsEl.addEventListener('pointerup', endDrag);
+    dotsEl.addEventListener('pointercancel', endDrag);
+  }
+  function initPhoto(side) {
+    const st = photos[side];
+    st.canvas = $('#cv-' + side);
+    if (!st.canvas) return;
+    st.canvas.width = PHOTO_W; st.canvas.height = PHOTO_H;
+    st.ctx = st.canvas.getContext('2d', { willReadFrequently: true });
+    const canvas = st.canvas;
+    let pick = null;
+    function norm(e) {
+      const rect = canvas.getBoundingClientRect();
+      return { x: clamp((e.clientX - rect.left) / rect.width, 0, 1), y: clamp((e.clientY - rect.top) / rect.height, 0, 1) };
+    }
+    canvas.addEventListener('pointerdown', function (e) {
+      if (!st.has) return;
+      e.preventDefault();
+      const n = norm(e);
+      pick = { pid: e.pointerId, x: n.x, y: n.y };
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      showLoupe(side, n.x, n.y, e.clientX, e.clientY);
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      if (!pick || e.pointerId !== pick.pid) return;
+      const n = norm(e);
+      pick.x = n.x; pick.y = n.y;
+      showLoupe(side, n.x, n.y, e.clientX, e.clientY);
+    });
+    function finishPick(e) {
+      if (!pick || e.pointerId !== pick.pid) return;
+      const n = norm(e);
+      pick = null;
+      try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+      hideLoupe(true);
+      if (st.calibrating) {
+        const ref = sampleRGBAt(st, n.x, n.y);
+        st.gains = [245 / Math.max(1, ref[0]), 245 / Math.max(1, ref[1]), 245 / Math.max(1, ref[2])].map(function (v) { return clamp(v, 0.5, 2.2); });
+        st.calibrating = false;
+        const btn = $('[data-act="photo-white"][data-side="' + side + '"]'); if (btn) btn.classList.remove('is-on');
+        refreshCandsForGains(st);
+        toast('흰 종이 기준으로 화이트밸런스를 맞췄어요');
+        applyPhotoPoints(side);
+        return;
+      }
+      pushUndo(st);
+      st.points.push({ id: st.pid++, x: n.x, y: n.y, kind: 'manual' });
+      if (st.points.length > 5) st.points.shift();
+      st.activeCand = null;
+      applyPhotoPoints(side);
+    }
+    canvas.addEventListener('pointerup', finishPick);
+    canvas.addEventListener('pointercancel', function (e) { if (pick && e.pointerId === pick.pid) { pick = null; hideLoupe(true); } });
+    bindDots(side);
+  }
+
+  /* ---------------------------------------------------------
+     9. 통합 진단 렌더링
+  --------------------------------------------------------- */
   function nightModeOn() {
     try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) { return false; }
   }
   function bannersHTML() {
     let h = '';
-    if (allergyBlocked()) {
-      h += '<div class="banner banner-danger"><span>⛔</span><div><strong>절대로 사용하지 마세요</strong>과거 염색 알레르기 이력이 있어요. 어떤 염색약도 사용하면 안 돼요. · (주)브넬 상담실 1577-9111</div></div>';
-    } else if (state.safety.patch !== 'done') {
-      h += '<div class="banner banner-plum"><span>🩹</span><div><strong>매번 48시간 전 패치테스트 필수</strong>시술 전 알레르기 테스트를 먼저 하세요. <button type="button" class="link-btn" data-act="open-guide" data-focus="patch">가능 시각 계산 →</button></div></div>';
-    }
     if (nightModeOn() && !state.nightDismissed) {
       h += '<div class="banner banner-warn"><span>🌙</span><div><strong>기기 야간 모드가 켜져 있어요</strong>색이 실제와 다르게 보여요. 스와치·사진 색을 정확히 보려면 야간 모드와 저조도를 꺼 주세요.</div><button type="button" class="b-x" data-act="dismiss-night" aria-label="닫기">✕</button></div>';
     }
     return h;
   }
+  function renderDiagBanners() {
+    const b = $('#diagBanners'); if (b) b.innerHTML = bannersHTML();
+  }
   const HOME_STRIP = ['B9-NB', 'B8-GB', 'B7-OB', 'B7-ID', 'B7-FG', 'B7-MG', 'B7-RS', 'B7-VR', '11-CB', '9-MB', '11-10', '9-11', '13-13', '9-20', '9-55', '9-60', '9-31', '9-34', 'Black', 'CL13'];
-  function renderHome() {
-    const b = $('#homeBanners'); if (b) b.innerHTML = bannersHTML();
-    const strip = $('#homeStrip');
-    if (strip) {
-      strip.innerHTML = HOME_STRIP.map(function (code) {
-        const s = SKU_BY[code], t = TONE_BY_ID[s.toneId];
-        return '<button type="button" class="strip-item" data-act="atlas-open" data-code="' + esc(code) + '">' +
-          swatchHTML(code, { label: s.level != null ? (s.level + '호') : code }) +
-          '<b>' + esc(code) + ' ' + esc(t.name) + '</b><span>' + esc(LINES[s.line].name.replace(' TONE', '')) + ' · ' + (s.level != null ? s.level + '레벨' : '단일') + '</span></button>';
-      }).join('');
+  function renderStrip(el, list) {
+    if (!el) return;
+    el.innerHTML = list.map(function (code) {
+      const s = SKU_BY[code], t = TONE_BY_ID[s.toneId];
+      return '<button type="button" class="strip-item" data-act="atlas-open" data-code="' + esc(code) + '">' +
+        swatchHTML(code, { label: s.level != null ? (s.level + '호') : code }) +
+        '<b>' + esc(code) + ' ' + esc(t.name) + '</b><span>' + esc(LINES[s.line].name.replace(' TONE', '')) + ' · ' + (s.level != null ? s.level + '레벨' : '단일') + '</span></button>';
+    }).join('');
+  }
+  function renderSub() {
+    const box = $('#diagSub'); if (!box) return;
+    const d = state.diag;
+    $$('.area-card').forEach(function (c) { c.classList.toggle('is-active', c.dataset.v === d.area); });
+    if (!d.area) { box.innerHTML = ''; return; }
+    const subs = d.area === 'full'
+      ? [['up', '톤업', '더 밝은 컬러로 올려요'], ['down', '톤다운', '더 어둡거나 같은 레벨로']]
+      : [['match', '원래 색 맞춤', '자란 뿌리를 기존 컬러에 맞춰요'], ['grey', '새치 커버', '새치를 BASE 톤으로 덮어요']];
+    box.innerHTML = '<div class="sub-title">' + (d.area === 'full' ? '전체 염색 방향' : '뿌리 염색 목적') + '</div><div class="sub-grid">' +
+      subs.map(function (s) {
+        return '<button type="button" class="sub-card' + (d.sub === s[0] ? ' is-active' : '') + '" data-act="diag-sub" data-v="' + s[0] + '"><span><b>' + s[1] + '</b><small>' + s[2] + '</small></span><span class="opt-radio"></span></button>';
+      }).join('') + '</div>';
+  }
+  function lvButtonsHTML(side, curLv, undertone) {
+    let h = '<div class="lv-grid" role="group" aria-label="' + (side === 'current' ? '현재 머리' : '원하는 머리') + ' 레벨 선택">';
+    for (let lv = 3; lv <= 13; lv++) {
+      const hex = hairHex(lv, undertone || 'neutral');
+      const c = hexToRgb(hex);
+      const lum = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+      const fg = lum > 150 ? '#1C1A18' : '#FFFFFF';
+      h += '<button type="button" class="lv-pick' + (lv === curLv ? ' is-active' : '') + '" data-act="diag-level" data-side="' + side + '" data-v="' + lv + '" style="background:' + hex + ';color:' + fg + '" aria-label="' + lv + '레벨">' + lv + '</button>';
     }
-    $$('#modeGrid .mode-card').forEach(function (c) { c.classList.toggle('is-locked', allergyBlocked()); });
-    const pill = $('#patchPill');
-    if (pill) pill.classList.toggle('pill-alert', allergyBlocked());
+    return h + '</div>';
   }
-
-  /* ---------------------------------------------------------
-     9. 패치테스트 계산기 공용
-  --------------------------------------------------------- */
-  function patchCalcText(dt) {
-    if (!(dt instanceof Date) || isNaN(dt.getTime())) return '';
-    const d = new Date(dt.getTime() + 48 * 3600 * 1000);
-    const H = d.getHours(), mm = d.getMinutes();
-    return (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + H + '시' + (mm ? ' ' + mm + '분' : '') + ' 이후 시술 가능';
+  function famButtonsHTML(side, curFam) {
+    return '<div class="fam-grid">' + FAMILIES.map(function (f) {
+      return '<button type="button" class="fam-pick' + (f.id === curFam ? ' is-active' : '') + '" data-act="diag-family" data-side="' + side + '" data-v="' + f.id + '" title="' + esc(f.label) + ' (' + esc(f.code) + ')" aria-label="' + esc(f.label) + ' ' + esc(f.code) + '">' +
+        '<i style="background:' + f.dot + '"></i><span class="fam-name">' + esc(f.label) + '</span><small>' + esc(f.code) + '</small></button>';
+    }).join('') + '</div>';
   }
-  function patchCalcBlockHTML(idPrefix) {
-    return '<div class="card" id="' + idPrefix + 'Card" style="margin-top:10px">' +
-      '<div class="card-title"><h3>48시간 패치테스트 가능 시각</h3><span class="hint">테스트 일시 + 48시간</span></div>' +
-      '<div class="chip-row" style="align-items:center">' +
-        '<input type="datetime-local" id="' + idPrefix + 'Input" class="select" style="height:44px;flex:1;min-width:190px" aria-label="패치테스트 일시">' +
+  function designerColHTML(side) {
+    const d = state.diag;
+    const isCur = side === 'current';
+    const sel = isCur ? d.cur : d.tgt;
+    const fam = FAM_BY[sel.family] || FAM_BY.NB;
+    const badge = sel.source === 'designer'
+      ? '<span class="src-badge src-designer">디자이너 선택값 적용 중</span>'
+      : sel.source === 'photo'
+        ? '<span class="src-badge src-photo">사진 분석값 제안 중</span>'
+        : '<span class="src-badge src-none">직접 선택 전</span>';
+    const hint = sel.source === 'designer' ? '이 값이 항상 사진 분석보다 우선해요' : '칩을 누르면 이 값이 최우선으로 적용돼요';
+    const st = photos[side];
+    // v3.1 UX1: 디자이너가 직접 고른 뒤 사진 분석값이 있으면 바로 되돌리기 버튼
+    const revertBtn = (sel.source === 'designer' && st && st.has && st.last)
+      ? '<button type="button" class="mini-btn dc-revert" data-act="diag-revert" data-side="' + side + '">↩ 사진 값으로 되돌리기 <small>사진 분석 ' + st.last.level + '레벨</small></button>'
+      : '';
+    return '<div class="dc-head">' +
+        '<span class="dc-title"><i>' + (isCur ? '1' : '2') + '</i>' + (isCur ? '현재 머리 (전)' : '원하는 머리 (후)') + '</span>' + badge +
       '</div>' +
-      '<div class="btn-row" style="margin-top:10px">' +
-        '<button type="button" class="btn btn-secondary btn-sm" data-act="patch-quick" data-target="' + idPrefix + '">지금부터 48시간</button>' +
-        '<button type="button" class="btn btn-primary btn-sm" data-act="patch-calc" data-target="' + idPrefix + '">가능 시각 계산</button>' +
-      '</div>' +
-      '<div id="' + idPrefix + 'Out" class="callout callout-ok" style="margin-top:10px;display:none"></div>' +
-      '<p class="fine-print">※ 공식 고지: 매번 48시간 전 피부 알레르기 테스트(패치테스트)를 실시하고 48시간 경과 후 이상이 없는지 확인한 뒤 염색하세요.</p>' +
+      '<div class="dc-label">레벨 <small>3~13</small></div>' + lvButtonsHTML(side, sel.level, isCur ? sel.undertone : fam.undertone) +
+      '<div class="dc-label">색감 <small>VENEL 카탈로그 계열</small></div>' + famButtonsHTML(side, fam.id) +
+      '<div class="dc-sel">선택: ' + sel.level + '레벨 · ' + esc(fam.label) + '(' + esc(fam.code) + ')</div>' +
+      revertBtn +
+      '<div class="dc-label" style="margin-top:4px"><small>' + hint + '</small></div>';
+  }
+  function renderDesignerCols() {
+    const c = $('#designer-current'), t = $('#designer-target');
+    if (!c || !t) return;
+    c.className = 'designer-col' + (state.diag.cur.source === 'designer' ? ' is-designer' : '');
+    t.className = 'designer-col' + (state.diag.tgt.source === 'designer' ? ' is-designer' : '');
+    c.innerHTML = designerColHTML('current');
+    t.innerHTML = designerColHTML('target');
+    const meta = $('#hairMeta');
+    if (meta) {
+      const d = state.diag;
+      if (d.area === 'full') {
+        meta.innerHTML = '<div class="hair-meta-row"><div class="dc-label">모발 이력 <small>리프트·탈색 필요 계산 기준</small></div><div class="chip-row">' +
+          Object.keys(HISTORY).map(function (k) { return '<button type="button" class="chip' + (d.cur.history === k ? ' is-active' : '') + '" data-act="diag-history" data-v="' + k + '">' + esc(HISTORY[k].sub) + '</button>'; }).join('') + '</div>' +
+          '<div class="dc-label" style="margin-top:12px">새치 비율 <small>BASE 색상표는 새치 30% 기준</small></div><div class="chip-row">' +
+          Object.keys(GREY).map(function (k) { return '<button type="button" class="chip' + (d.cur.grey === k ? ' is-active' : '') + '" data-act="diag-grey" data-v="' + k + '">' + esc(GREY[k].label) + ' <small>' + GREY[k].sub + '</small></button>'; }).join('') + '</div></div>';
+      } else if (d.area === 'root') {
+        meta.innerHTML = '<p class="fine-print" style="margin-top:12px">뿌리 염색은 <b>자란 뿌리(신생모) 밝기</b>를 위 「현재 머리(전)」 레벨에서 고르고, 기염색 기장은 아래 「뿌리 염색 세부 설정」에서 정해요.</p>';
+      } else meta.innerHTML = '';
+    }
+  }
+  function renderRootExtra() {
+    const box = $('#rootExtra'); if (!box) return;
+    const d = state.diag;
+    if (d.area !== 'root') { box.innerHTML = ''; return; }
+    let h = '<section class="card root-extra"><div class="card-title"><h3>뿌리 염색 세부 설정</h3><span class="hint">' +
+      (d.sub === 'grey' ? '새치 커버 · 30% 기준' : d.sub === 'match' ? '원래 색 맞춤 · 신생모 기준' : '하위 선택을 골라 주세요') + '</span></div>';
+    if (d.sub === 'match') {
+      h += '<div class="dc-label">뿌리 모발 이력 <small>탈색모 뿌리는 신생모를 버진모 기준으로 계산</small></div><div class="chip-row">' +
+        '<button type="button" class="chip' + (d.rootHistory === 'dyed' ? ' is-active' : '') + '" data-act="diag-root-hist" data-v="dyed">염색모 · 기염색 위 새 뿌리</button>' +
+        '<button type="button" class="chip' + (d.rootHistory === 'bleach' ? ' is-active' : '') + '" data-act="diag-root-hist" data-v="bleach">탈색모 뿌리</button></div>';
+      if (d.rootHistory === 'bleach') h += '<div class="callout callout-warn" style="margin-top:10px"><span class="c-ico">🙋</span><div><b class="callout-title">탈색모 뿌리 — 선배 디자이너 확인</b>자란 뿌리(신생모)는 탈색 이력이 없는 새 머리라 밝기·리프트·탈색 필요를 <b>버진모 기준</b>으로 계산해요. 기염색·탈색 기장의 손상과 색 맞추기 리스크 때문에 선배 디자이너 확인은 유지해요.</div></div>';
+    } else if (d.sub === 'grey') {
+      h += '<div class="dc-label">새치는 어느 정도 있나요? <small>30% 기준</small></div><div class="chip-row">' +
+        '<button type="button" class="chip' + (d.greyAmt !== 'high' ? ' is-active' : '') + '" data-act="diag-greyamt" data-v="low">30% 미만</button>' +
+        '<button type="button" class="chip' + (d.greyAmt === 'high' ? ' is-active' : '') + '" data-act="diag-greyamt" data-v="high">30% 이상</button></div>' +
+        (d.greyAmt === 'high'
+          ? '<div class="callout callout-warn" style="margin-top:10px"><span class="c-ico">🙋</span><div><b class="callout-title">새치 30% 이상 — 선배 디자이너 확인</b>새치가 30% 이상이면 색상표와 결과가 다를 수 있어요. BASE TONE 단독 커버를 우선 권해요.</div></div>'
+          : '<div class="callout callout-info" style="margin-top:10px"><span class="c-ico">ℹ️</span><div><b class="callout-title">새치 30% 미만</b>BASE 색상표와 비슷하게 나와요.</div></div>');
+    }
+    h += '<div class="dc-label" style="margin-top:14px">기염색 기장 밝기 <small>색 맞추기 참고용 · 자란 뿌리 밝기는 위 「현재 머리(전)」 ' + d.cur.level + '레벨</small></div>' +
+      lvChipsScrollerHTML('diag-length', d.lengthLevel, 5, 13) +
+      '<div class="dc-label" style="margin-top:14px">신생모 길이</div><div class="opt-list opt-list-2">' +
+      '<button type="button" class="opt-card' + (d.rootLen === 'short' ? ' is-active' : '') + '" data-act="diag-rootlen" data-v="short"><span><b>1~2cm</b><small>' + (d.sub === 'grey' ? '뿌리부터 밀착 도포 · 일반 20~30분' : '한 번에 뿌리만 도포') + '</small></span><span class="opt-radio"></span></button>' +
+      '<button type="button" class="opt-card' + (d.rootLen === 'long' ? ' is-active' : '') + '" data-act="diag-rootlen" data-v="long"><span><b>2cm 초과</b><small>' + (d.sub === 'grey' ? '뿌리부터 밀착 도포 · 일반 20~30분' : '2단계 도포 타이머 사용') + '</small></span><span class="opt-radio"></span></button>' +
       '</div>';
-  }
-  function runPatchCalc(prefix, quick) {
-    const inp = $('#' + prefix + 'Input');
-    const out = $('#' + prefix + 'Out');
-    let dt;
-    if (quick) { dt = new Date(); dt.setSeconds(0, 0); if (inp) inp.value = toLocalInput(new Date()); }
-    else { dt = inp && inp.value ? new Date(inp.value) : null; }
-    if (!dt || isNaN(dt.getTime())) { toast('패치테스트 일시를 먼저 골라 주세요'); return; }
-    const txt = patchCalcText(dt);
-    if (out) { out.style.display = 'flex'; out.innerHTML = '<span class="c-ico">📅</span><div><b class="callout-title">' + esc(txt) + '</b>테스트 일시: ' + dt.getFullYear() + '. ' + (dt.getMonth() + 1) + '. ' + dt.getDate() + ' ' + String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0') + '</div>'; }
-    toast(txt);
-  }
-  function toLocalInput(d) {
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    if (d.sub === 'grey') h += '<div class="callout callout-info" style="margin-top:12px"><span class="c-ico">🖌️</span><div><b class="callout-title">새치 커버 도포 순서</b>두피 1cm 띄우기 없이 <b>뿌리부터 밀착 도포</b>해요. 2cm를 넘어도 「중간 먼저 → 뿌리 나중」 2단계 대신 일반 20~30분 타이머로 진행해요. <span class="badge badge-check">도포 순서: 현장 참고 / 제조사·원장님 확인 필요</span></div></div>';
+    else if (d.sub === 'match') h += '<div class="callout callout-info" style="margin-top:12px"><span class="c-ico">⏱️</span><div><b class="callout-title">2단계 도포</b>2cm 초과면 ① 두피 1cm 띄우고 <b>중간 띠 먼저</b> → ② 이후 <b>뿌리 도포</b>. 타이머가 순서대로 알려드려요. <span class="badge badge-check">도포 순서: 현장 참고 / 제조사·원장님 확인 필요</span></div></div>';
+    h += '</section>';
+    box.innerHTML = h;
   }
 
   /* ---------------------------------------------------------
-     10. 초보 모드
+     10. 목표 SKU 후보 계산 (1순위 · 2순위)
   --------------------------------------------------------- */
-  function setBeginnerTarget(code) {
-    if (code === 'Black') { state.pendingBlack = { ctx: 'beginner', code: code }; openVividBlackModal(); return; }
-    state.beginner.target = code;
-    const s = SKU_BY[code];
-    state.beginner.pickTone = s.toneId; state.beginner.pickLine = s.line;
-    renderBeginner();
-  }
-  function renderBeginner() {
-    const top = $('#beginnerTop'), body = $('#beginnerBody');
-    if (!top || !body) return;
-    const b = state.beginner;
-    if (b.view === 'result' && b.plan) {
-      top.innerHTML = '<div class="wizard-top"><div class="w-title"><strong>초보 모드</strong><span>질문 5개 완료 · 결과</span></div>' +
-        '<button type="button" class="link-btn" data-act="b-reset">다시 하기</button></div>';
-      body.innerHTML = (allergyBlocked() ? '<div class="banner banner-danger" style="margin-bottom:12px"><span>⛔</span><div><strong>절대로 사용하지 마세요</strong>알레르기 이력이 있어요.</div></div>' : '') + planResultHTML(b.plan, 'beginner');
-      updateTimerUI();
-      return;
-    }
-    const total = 5;
-    const step = b.step;
-    top.innerHTML = '<div class="wizard-top"><div class="w-title"><strong>초보 모드</strong><span>1화면 1질문 · ' + total + '단계</span></div><span class="w-step">' + (step + 1) + ' / ' + total + '</span></div>' +
-      '<div class="progress">' + Array.from({ length: total }).map(function (_, i) { return '<i class="' + (i <= step ? 'is-on' : '') + '"></i>'; }).join('') + '</div>';
-    body.innerHTML = '<div class="step">' + beginnerStepHTML() + beginnerActionsHTML() + '</div>';
-  }
-  function beginnerStepHTML() {
-    const b = state.beginner;
-    if (b.step === 0) {
-      const blocked = b.allergy === 'yes' || allergyBlocked();
-      let h = '<div class="step-eyebrow">STEP 1 · 안전 확인</div>' +
-        '<h2 class="step-q">먼저 안전부터 확인할게요</h2>' +
-        '<p class="step-sub">매번 48시간 전 패치테스트가 필요해요. 아래 두 가지만 체크해 주세요.</p>';
-      h += '<div class="card"><div class="card-title"><h3>염색약 알레르기 이력</h3></div>' +
-        '<div class="chip-row">' +
-        '<button type="button" class="chip' + (b.allergy === 'no' ? ' is-active' : '') + '" data-act="b-allergy" data-v="no">없어요</button>' +
-        '<button type="button" class="chip' + (b.allergy === 'yes' ? ' is-active' : '') + '" data-act="b-allergy" data-v="yes">있어요</button>' +
-        '</div>';
-      if (blocked) {
-        h += '<div class="callout callout-danger" style="margin-top:12px"><span class="c-ico">⛔</span><div><b class="callout-title">절대로 사용하지 마세요</b>과거 염색으로 인한 알레르기 증상(붉어짐·가려움·부종)이 있었던 분은 어떤 염색약도 사용하면 안 돼요. 다음 단계로 넘어갈 수 없어요.<br>· (주)브넬 소비자 상담실 1577-9111</div></div>';
-      }
-      h += '</div>';
-      if (!blocked) {
-        h += '<div class="card"><div class="card-title"><h3>48시간 전 패치테스트</h3></div>' +
-          '<div class="chip-row">' +
-          '<button type="button" class="chip' + (b.patch === 'done' ? ' is-active' : '') + '" data-act="b-patch" data-v="done">네, 마쳤어요</button>' +
-          '<button type="button" class="chip' + (b.patch === 'not' ? ' is-active' : '') + '" data-act="b-patch" data-v="not">아직이에요</button>' +
-          '</div>';
-        if (b.patch === 'not') {
-          h += '<div class="callout callout-warn" style="margin-top:12px"><span class="c-ico">🩹</span><div><b class="callout-title">시술 전 꼭 패치테스트를 해 주세요</b>계획은 미리 볼 수 있어요. 테스트 일시를 넣으면 <b>시술 가능 시각</b>을 계산해 드려요.</div></div>';
-          h += patchCalcBlockHTML('bpatch');
-        }
-        h += '</div>';
-      }
-      return h;
-    }
-    if (b.step === 1) {
-      const h = '<div class="step-eyebrow">STEP 2 · 시술 범위</div>' +
-        '<h2 class="step-q">어디를 염색할 건가요?</h2>' +
-        '<p class="step-sub">전체면 머리 전체, 뿌리만이면 뿌리 리터치 모드에서 자란 신생모만 또박또박해요.</p>' +
-        '<div class="opt-list">' +
-        '<button type="button" class="opt-card is-active" data-act="b-area" data-v="full"><span><b>전체 염색</b><small>머리 전체를 새 컬러로</small></span><span class="opt-radio"></span></button>' +
-        '<button type="button" class="opt-card" data-act="b-area" data-v="root"><span><b>뿌리만 (리터치)</b><small>뿌리 리터치 모드로 이동 · 새치 커버 · 검은 뿌리 · 탈색모 뿌리</small></span><span class="opt-radio"></span></button>' +
-        '</div>' +
-        '<div class="callout callout-info" style="margin-top:12px"><span class="c-ico">ℹ️</span><div><b class="callout-title">뿌리만 고르면 뿌리 리터치 모드로 넘어가요</b>뿌리 유형(새치 커버 · 검은 뿌리 맞추기 · 탈색모 뿌리)을 먼저 고르고, 9% 산화제 잠금 · 뿌리 체크리스트 · 새치 커버 도포 순서까지 한 곳에서 계산해요.</div></div>';
-      return h;
-    }
-    if (b.step === 2) {
-      let h = '<div class="step-eyebrow">STEP 3 · 현재 모발</div>' +
-        '<h2 class="step-q">지금 머리 밝기는 몇 레벨쯤인가요?</h2>' +
-        '<p class="step-sub">사진으로 찾기 어려우면 대략 골라도 괜찮아요.</p>' +
-        levelScaleHTML('b-level', b.level) +
-        '<div class="level-readout"><b>' + b.level + '레벨</b><span>' + esc(LEVEL_DESC[b.level] || '') + '</span></div>' +
-        '<div style="margin-top:16px"><div class="card-title"><h3 style="font-size:14px">모발 이력</h3></div><div class="chip-row">' +
-        Object.keys(HISTORY).map(function (k) {
-          return '<button type="button" class="chip' + (b.history === k ? ' is-active' : '') + '" data-act="b-history" data-v="' + k + '">' + esc(HISTORY[k].sub) + '</button>';
-        }).join('') + '</div></div>';
-      if (['bleach', 'black', 'damaged'].indexOf(b.history) >= 0) {
-        h += '<div class="callout callout-warn" style="margin-top:10px"><span class="c-ico">🙋</span><div><b class="callout-title">선배 디자이너 확인 조건</b>' + esc(HISTORY[b.history].sub) + ' — 결과를 그대로 쓰기 전에 선배 디자이너와 확인해 주세요.</div></div>';
-      }
-      return h;
-    }
-    if (b.step === 3) {
-      let h = '<div class="step-eyebrow">STEP 4 · 새치</div>' +
-        '<h2 class="step-q">새치는 어느 정도 있나요?</h2>' +
-        '<p class="step-sub">공식 BASE 색상표는 새치 30% 헤어 기준이에요.</p>' +
-        '<div class="opt-list">' +
-        ['none', 'low', 'high'].map(function (k) {
-          return '<button type="button" class="opt-card' + (b.grey === k ? ' is-active' : '') + '" data-act="b-grey" data-v="' + k + '"><span><b>' + esc(GREY[k].label) + '</b><small>' + esc(GREY[k].sub) + '</small></span><span class="opt-radio"></span></button>';
-        }).join('') + '</div>';
-      if (b.grey === 'high') h += '<div class="callout callout-warn" style="margin-top:12px"><span class="c-ico">🙋</span><div><b class="callout-title">새치 30% 이상 — 선배 디자이너 확인</b>색상표와 결과가 다를 수 있어요. BASE TONE 단독 커버를 우선 권해요.</div></div>';
-      return h;
-    }
-    // step 4 : 색 선택
-    let h = '<div class="step-eyebrow">STEP 5 · 원하는 색</div>' +
-      '<h2 class="step-q">어떤 색으로 바꾸고 싶어요?</h2>' +
-      '<p class="step-sub">실제 출시된 69개 호수 중에서만 고를 수 있어요.</p>' +
-      pickerHTML('b', b.pickLine, b.pickTone, b.target);
-    return h;
-  }
-  function beginnerActionsHTML() {
-    const b = state.beginner;
-    const step = b.step;
-    let canNext = true;
-    if (step === 0) canNext = !(b.allergy === 'yes' || allergyBlocked()) && (b.allergy === 'no');
-    if (step === 4) canNext = !!b.target;
-    let h = '<div class="step-actions">';
-    if (step > 0) h += '<button type="button" class="btn btn-secondary btn-prev" data-act="b-prev">이전</button>';
-    if (step < 4) h += '<button type="button" class="btn btn-primary btn-next" data-act="b-next"' + (canNext ? '' : ' disabled') + '>다음</button>';
-    else h += '<button type="button" class="btn btn-primary btn-next" data-act="b-next"' + (canNext ? '' : ' disabled') + '>' + (b.target ? '처방 보기' : '색을 골라 주세요') + '</button>';
-    h += '</div>';
-    return h;
-  }
-  function buildBeginnerResult() {
-    const b = state.beginner;
-    state.beginner.plan = buildPlan({
-      mode: 'beginner', area: 'full',
-      level: b.level, history: b.history,
-      grey: b.grey, undertone: 'neutral', skuCode: b.target,
-      oxidant: b.oxidant, totalG: b.totalG
-    });
-    state.beginner.view = 'result';
-    timer.twoStage = state.beginner.plan.twoStage;
-    timerReset();
-    state.lastPlan = state.beginner.plan; state.lastPlanSource = 'beginner';
-    renderBeginner();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  /* ---------------------------------------------------------
-     11. 뿌리 리터치 모드 (하위 화면)
-  --------------------------------------------------------- */
-  function freshBeginnerState() {
-    return { view: 'wizard', step: 0, level: 6, history: 'virgin', grey: 'none', target: null, oxidant: '6%', totalG: 60, pickLine: 'base', pickTone: 'B-NB', plan: null };
-  }
-  function freshRootState() {
-    return { view: 'wizard', step: 0, type: null, lengthLevel: 6, rootLevel: 4, rootLen: 'short', greyAmt: 'low', target: null, oxidant: '6%', totalG: 60, pickLine: 'base', pickTone: 'B-NB', plan: null };
-  }
-  function openRoot() { $('#subscreen-root').classList.add('is-open'); document.body.style.overflow = 'hidden'; renderRoot(); }
-  function closeRoot() { $('#subscreen-root').classList.remove('is-open'); document.body.style.overflow = ''; }
-  // 초보 모드에서 「뿌리만(리터치)」를 고르면 뿌리 리터치 모드로 통합 이동 (뿌리 계산 경로를 한 곳으로 모음)
-  function openRootFromBeginner() {
-    if (allergyBlocked()) { openMode('root'); return; }
-    state.root = freshRootState();
-    timerReset(); timer.twoStage = false;
-    openMode('root');
-    const rb = $('#subscreen-root'); if (rb) rb.scrollTop = 0;
-    toast('뿌리만(리터치)은 뿌리 리터치 모드에서 진행해요 · 유형부터 골라 주세요');
-  }
-  function setRootTarget(code) {
-    if (code === 'Black') { state.pendingBlack = { ctx: 'root', code: code }; openVividBlackModal(); return; }
-    state.root.target = code;
-    const s = SKU_BY[code]; state.root.pickTone = s.toneId; state.root.pickLine = s.line;
-    renderRoot();
-  }
-  function rootTypeMeta(type) {
-    return {
-      grey: { label: '새치 커버', sub: '새싹 새치가 보여요 · BASE 톤' },
-      black: { label: '검은 뿌리 맞추기', sub: '염색한 끝과 뿌리 색을 맞춰요' },
-      bleach: { label: '탈색모 뿌리', sub: '탈색한 머리의 새 뿌리 · 선배 디자이너 확인', danger: true }
-    }[type] || null;
-  }
-  function renderRoot() {
-    const body = $('#rootBody'); if (!body) return;
-    const r = state.root;
-    if (r.view === 'result' && r.plan) {
-      body.innerHTML = '<div class="wizard-top"><div class="w-title"><strong>뿌리 리터치 결과</strong><span>' + esc((rootTypeMeta(r.type) || {}).label || '') + '</span></div><button type="button" class="link-btn" data-act="r-reset">다시 하기</button></div>' +
-        planResultHTML(r.plan, 'root');
-      updateTimerUI();
-      return;
-    }
-    const total = 5;
-    const step = r.step;
-    const isGrey = r.type === 'grey';
-    let head = '<div class="wizard-top"><div class="w-title"><strong>뿌리 리터치</strong><span>신생모만 또박또박 · ' + total + '단계</span></div><span class="w-step">' + (step + 1) + ' / ' + total + '</span></div>' +
-      '<div class="progress">' + Array.from({ length: total }).map(function (_, i) { return '<i class="' + (i <= step ? 'is-on' : '') + '"></i>'; }).join('') + '</div>';
-    let inner = '';
-    if (step === 0) {
-      inner += '<div class="step-eyebrow">STEP 1 · 유형</div><h2 class="step-q">어떤 뿌리인가요?</h2><p class="step-sub">3가지 유형 중 하나를 골라 주세요.</p><div class="opt-list">';
-      ['grey', 'black', 'bleach'].forEach(function (k) {
-        const t = rootTypeMeta(k);
-        inner += '<button type="button" class="opt-card' + (t.danger ? ' is-danger' : '') + (r.type === k ? ' is-active' : '') + '" data-act="r-type" data-v="' + k + '"><span><b>' + t.label + (t.danger ? ' <span class="badge badge-warn">선배 확인</span>' : '') + '</b><small>' + t.sub + '</small></span><span class="opt-radio"></span></button>';
+  function famSkuPool(famIds, baseOnly) {
+    const seen = {}; const out = [];
+    famIds.forEach(function (fid, fi) {
+      const fam = FAM_BY[fid]; if (!fam) return;
+      fam.tones.forEach(function (tid, ti) {
+        (SKUS_BY_TONE[tid] || []).forEach(function (s) {
+          if (s.code === 'CL13' || s.level == null) return;
+          if (baseOnly && s.line !== 'base') return;
+          if (seen[s.code]) return;
+          seen[s.code] = 1;
+          out.push({ sku: s, famId: fid, famIdx: fi, toneIdx: ti });
+        });
       });
-      inner += '</div>';
-      if (r.type === 'bleach') inner += '<div class="callout callout-warn" style="margin-top:12px"><span class="c-ico">🙋</span><div><b class="callout-title">탈색모 뿌리 — 선배 디자이너 확인</b>탈색모는 손상도가 높아 약제 선택과 방치 시간을 선배 디자이너와 꼭 확인해 주세요.</div></div>';
-    } else if (step === 1) {
-      inner += '<div class="step-eyebrow">STEP 2 · 기염색 기장</div><h2 class="step-q">기염색 기장은 몇 레벨인가요?</h2><p class="step-sub">이미 염색된 머리 끝의 밝기예요. <b>색 맞추기 참고용</b>으로만 쓰고, 리프트·경고·탈색 필요 계산은 다음 단계의 <b>자란 뿌리 밝기</b>로 해요.</p>' +
-        levelScaleHTML('r-level', r.lengthLevel) +
-        '<div class="level-readout"><b>' + r.lengthLevel + '레벨</b><span>' + esc(LEVEL_DESC[r.lengthLevel] || '') + '</span></div>';
-    } else if (step === 2) {
-      inner += '<div class="step-eyebrow">STEP 3 · 자란 뿌리 밝기</div><h2 class="step-q">자란 뿌리는 몇 레벨인가요?</h2><p class="step-sub">염색할 <b>신생모(자란 뿌리)</b>의 밝기예요. 기본 4레벨은 자연 흑발이고, 리프트·경고 계산은 이 밝기 기준으로 해요.</p>' +
-        levelScaleHTML('r-rootlevel', r.rootLevel, '', 7) +
-        '<div class="level-readout"><b>' + r.rootLevel + '레벨</b><span>' + esc(LEVEL_DESC[r.rootLevel] || '') + ' · 신생모 기준</span></div>' +
-        '<div class="callout callout-info" style="margin-top:10px"><span class="c-ico">ℹ️</span><div>기염색 기장 ' + r.lengthLevel + '레벨은 <b>색 맞추기 참고용</b>으로만 표시하고, 계산에는 자란 뿌리 ' + r.rootLevel + '레벨을 써요.</div></div>';
-    } else if (step === 3) {
-      const shortSub = isGrey ? '뿌리부터 밀착 도포 · 일반 20~30분 타이머' : '한 번에 뿌리만 도포';
-      const longSub = isGrey ? '뿌리부터 밀착 도포 · 일반 20~30분 타이머' : '2단계 도포 타이머 사용';
-      inner += '<div class="step-eyebrow">STEP 4 · 신생모 길이' + (isGrey ? ' · 새치 양' : '') + '</div><h2 class="step-q">자란 신생모는 얼마나 되나요?</h2><p class="step-sub">' + (isGrey ? '새치 커버는 뿌리부터 밀착 도포한 뒤 일반 20~30분 타이머로 진행해요.' : '<b>손가락 첫 마디(2cm) 초과</b>면 2단계 도포 타이머로 안내해요.') + '</p><div class="opt-list">' +
-        '<button type="button" class="opt-card' + (r.rootLen === 'short' ? ' is-active' : '') + '" data-act="r-rootlen" data-v="short"><span><b>1~2cm</b><small>' + shortSub + '</small></span><span class="opt-radio"></span></button>' +
-        '<button type="button" class="opt-card' + (r.rootLen === 'long' ? ' is-active' : '') + '" data-act="r-rootlen" data-v="long"><span><b>2cm 초과 (손가락 첫 마디)</b><small>' + longSub + '</small></span><span class="opt-radio"></span></button>' +
-        '</div>';
-      if (isGrey) {
-        inner += '<div style="margin-top:16px"><div class="card-title"><h3 style="font-size:14px">새치는 어느 정도 있나요?</h3><span class="hint">30% 기준</span></div><div class="chip-row">' +
-          '<button type="button" class="chip' + (r.greyAmt !== 'high' ? ' is-active' : '') + '" data-act="r-greyamt" data-v="low">30% 미만</button>' +
-          '<button type="button" class="chip' + (r.greyAmt === 'high' ? ' is-active' : '') + '" data-act="r-greyamt" data-v="high">30% 이상</button>' +
-          '</div>' +
-          (r.greyAmt === 'high'
-            ? '<div class="callout callout-warn" style="margin-top:10px"><span class="c-ico">🙋</span><div><b class="callout-title">새치 30% 이상 — 선배 디자이너 확인</b>새치가 30% 이상이면 색상표와 결과가 다를 수 있어요. 결과 화면에 선배 디자이너 확인 안내가 함께 나와요.</div></div>'
-            : '<div class="callout callout-info" style="margin-top:10px"><span class="c-ico">ℹ️</span><div><b class="callout-title">새치 30% 미만</b>BASE 색상표와 비슷하게 나와요.</div></div>') +
-          '</div>';
-      }
-      if (isGrey) {
-        inner += '<div class="callout callout-info" style="margin-top:12px"><span class="c-ico">🖌️</span><div><b class="callout-title">새치 커버 도포 순서</b>두피 1cm 띄우기 없이 <b>뿌리부터 밀착 도포</b>해요. 2cm를 넘어도 「중간 먼저 → 뿌리 나중」 2단계 대신 일반 20~30분 타이머로 진행해요. <span class="badge badge-check">도포 순서: 현장 참고 / 제조사·원장님 확인 필요</span></div></div>';
-      } else {
-        inner += '<div class="callout callout-info" style="margin-top:12px"><span class="c-ico">⏱️</span><div><b class="callout-title">2단계 도포</b>① 두피 1cm 띄우고 <b>중간 띠 먼저</b> → ② 이후 <b>뿌리 도포</b>. 타이머가 순서대로 알려드려요. <span class="badge badge-check">도포 순서: 현장 참고 / 제조사·원장님 확인 필요</span></div></div>';
-      }
-    } else {
-      inner += '<div class="step-eyebrow">STEP 5 · 목표 색</div><h2 class="step-q">어떤 색으로 맞출까요?</h2><p class="step-sub">' + (r.type === 'grey' ? '새치 커버는 BASE TONE부터 골라 보세요.' : r.type === 'black' ? '어두운 BASE TONE으로 뿌리를 맞춰요.' : '탈색한 톤과 어울리는 FASHION 컬러를 골라 보세요.') + '</p>' +
-        pickerHTML('r', r.pickLine, r.pickTone, r.target);
-    }
-    // actions
-    let canNext = true;
-    if (step === 0) canNext = !!r.type;
-    if (step === 4) canNext = !!r.target;
-    inner += '<div class="step-actions">';
-    if (step > 0) inner += '<button type="button" class="btn btn-secondary btn-prev" data-act="r-prev">이전</button>';
-    if (step < 4) inner += '<button type="button" class="btn btn-primary btn-next" data-act="r-next"' + (canNext ? '' : ' disabled') + '>다음</button>';
-    else inner += '<button type="button" class="btn btn-primary btn-next" data-act="r-next"' + (canNext ? '' : ' disabled') + '>' + (r.target ? '처방 보기' : '색을 골라 주세요') + '</button>';
-    inner += '</div>';
-    body.innerHTML = head + '<div class="step">' + inner + '</div>';
-  }
-  function buildRootResult() {
-    const r = state.root;
-    const isBleach = r.type === 'bleach';
-    state.root.plan = buildPlan({
-      mode: 'root', area: 'root', rootType: r.type, rootLen: r.rootLen,
-      level: r.rootLevel, rootLevel: r.rootLevel, lengthLevel: r.lengthLevel,
-      history: isBleach ? 'bleach' : 'virgin',
-      grey: r.type === 'grey' ? (r.greyAmt === 'high' ? 'high' : 'low') : 'none', undertone: 'neutral',
-      skuCode: r.target, oxidant: r.oxidant, totalG: r.totalG
     });
-    state.root.view = 'result';
-    timer.twoStage = state.root.plan.twoStage;
-    timerReset();
-    state.lastPlan = state.root.plan; state.lastPlanSource = 'root';
-    renderRoot();
-    $('#rootBody').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return out;
   }
+  function dirOk(lv, curLevel, dir) {
+    if (dir === 'up') return lv > curLevel;
+    if (dir === 'down') return lv <= curLevel;
+    return true;
+  }
+  // 결과 화면용 간단 미리보기 (방향 필터 없이 계열 내 근접 호수)
+  function previewSkuFor(famId, level) {
+    const fam = FAM_BY[famId]; if (!fam) return null;
+    const pool = famSkuPool([famId], false);
+    if (!pool.length) return null;
+    let best = null, bd = Infinity;
+    pool.forEach(function (x) {
+      const d = Math.abs(x.sku.level - level) * 100 + x.toneIdx * 1.5;
+      if (d < bd) { bd = d; best = x.sku; }
+    });
+    return best;
+  }
+  function resolveTargetContext() {
+    const d = state.diag;
+    if (!d.area || !d.sub) return null;
+    const isRoot = d.area === 'root';
+    const rootType = isRoot ? (d.sub === 'grey' ? 'grey' : (d.rootHistory === 'bleach' ? 'bleach' : 'black')) : null;
+    const dir = !isRoot ? (d.sub === 'up' ? 'up' : 'down') : null;
+    const baseOnly = isRoot && rootType === 'grey';
+    const curLevel = d.cur.level;
+    const desired = d.tgt.level;
+    const famId = FAM_BY[d.tgt.family] ? d.tgt.family : 'NB';
+    const fam = FAM_BY[famId];
+    const noLighter = dir === 'up' && curLevel >= 13; // v3.1: 13레벨 + 톤업 → 더 밝은 제품 없음
+    let adjUsed = false, dirExpanded = false;
+    let rank1 = null, rank2 = null;
 
-  /* ---------------------------------------------------------
-     12. 전문가 모드
-  --------------------------------------------------------- */
-  function renderPro() {
-    const b = $('#proBanners'); if (b) b.innerHTML = bannersHTML();
-    renderProHair();
-    renderProTarget();
-    renderProResult();
-    renderMix();
+    const forced = d.tgt.forcedCode && SKU_BY[d.tgt.forcedCode] ? SKU_BY[d.tgt.forcedCode] : null;
+    if (forced) {
+      const flv = forced.level != null ? forced.level : 99;
+      if (!dir || dirOk(flv, curLevel, dir)) {
+        rank1 = { sku: forced, famId: familyFromTone(forced.toneId) || famId, famIdx: 0, toneIdx: 0, forced: true };
+      }
+    }
+    if (!rank1 && noLighter) {
+      // 13레벨보다 밝은 VENEL 제품이 없다 → 어두운 레벨을 강제 추천하지 않고 13레벨 유지 톤 보정만 제시
+      const pool13 = famSkuPool(FAMILIES.map(function (f) { return f.id; }), baseOnly)
+        .filter(function (x) { return x.sku.level === 13 && x.sku.code !== 'CL13'; });
+      function famPref(x) {
+        if (x.famId === famId) return 0;
+        const ai = fam.adj.indexOf(x.famId);
+        if (ai >= 0) return 1 + ai;
+        return x.sku.code === '13-13' ? 5 : x.sku.code === '13-10' ? 6 : 7;
+      }
+      pool13.sort(function (a, b) { return famPref(a) - famPref(b); });
+      if (pool13[0]) rank1 = Object.assign({ keep13: true }, pool13[0]);
+      if (pool13[1]) rank2 = Object.assign({ keep13: true }, pool13[1]);
+    }
+    function score1(x) {
+      const lv = x.sku.level;
+      let s = Math.abs(lv - desired) * 100;
+      if (dir === 'up' && lv < desired) s += 25;
+      if (dir === 'down' && lv > desired) s += 25;
+      s += x.famIdx * 12;
+      s += x.toneIdx * 1.5;
+      return s;
+    }
+    if (!rank1) {
+      let pool = famSkuPool([famId], baseOnly);
+      if (baseOnly && !pool.length) pool = famSkuPool(['NB'], baseOnly);
+      let list = pool.filter(function (x) { return dirOk(x.sku.level, curLevel, dir); });
+      if (dir && !list.length) {
+        adjUsed = true;
+        list = famSkuPool([famId].concat(fam.adj), baseOnly).filter(function (x) { return dirOk(x.sku.level, curLevel, dir); });
+      }
+      if (dir && !list.length) {
+        dirExpanded = true;
+        list = famSkuPool(FAMILIES.map(function (f) { return f.id; }), baseOnly).filter(function (x) { return dirOk(x.sku.level, curLevel, dir); });
+      }
+      if (!list.length) list = famSkuPool(FAMILIES.map(function (f) { return f.id; }), baseOnly);
+      list.sort(function (a, b) { return score1(a) - score1(b); });
+      if (list.length) rank1 = list[0];
+    }
+    if (rank1 && !noLighter) {
+      const pool2 = famSkuPool([famId].concat(fam.adj), baseOnly);
+      let list2 = pool2.filter(function (x) { return x.sku.code !== rank1.sku.code && dirOk(x.sku.level, curLevel, dir); });
+      if (!list2.length) list2 = famSkuPool(FAMILIES.map(function (f) { return f.id; }), baseOnly).filter(function (x) { return x.sku.code !== rank1.sku.code && dirOk(x.sku.level, curLevel, dir); });
+      if (!list2.length) list2 = famSkuPool(FAMILIES.map(function (f) { return f.id; }), baseOnly).filter(function (x) { return x.sku.code !== rank1.sku.code; });
+      function score2(x) {
+        const lv = x.sku.level;
+        let s = Math.abs(lv - desired) * 100;
+        if (dir === 'up' && lv < desired) s += 15;
+        if (dir === 'down' && lv > desired) s += 15;
+        if (x.famId === famId) s += 30;
+        else {
+          const ai = fam.adj.indexOf(x.famId);
+          s += 45 + (ai >= 0 ? ai * 6 : 30);
+        }
+        return s;
+      }
+      list2.sort(function (a, b) { return score2(a) - score2(b); });
+      if (list2.length) rank2 = list2[0];
+    }
+    return { isRoot: isRoot, rootType: rootType, dir: dir, baseOnly: baseOnly, famId: famId, fam: fam, desired: desired, curLevel: curLevel, rank1: rank1, rank2: rank2, adjUsed: adjUsed, dirExpanded: dirExpanded, noLighter: noLighter };
+  }
+  function planForSku(sku, ctx) {
+    const d = state.diag;
+    if (ctx.isRoot) {
+      return buildPlan({
+        mode: 'root', area: 'root', rootType: ctx.rootType, rootLen: d.rootLen,
+        level: d.cur.level, rootLevel: d.cur.level, lengthLevel: d.lengthLevel,
+        history: ctx.rootType === 'bleach' ? 'bleach' : 'virgin',
+        grey: ctx.rootType === 'grey' ? (d.greyAmt === 'high' ? 'high' : 'low') : 'none',
+        undertone: 'neutral', skuCode: sku.code, oxidant: d.oxidant, totalG: d.totalG
+      });
+    }
+    return buildPlan({
+      mode: 'diag', area: 'full', level: d.cur.level, history: d.cur.history, grey: d.cur.grey,
+      undertone: d.cur.undertone, skuCode: sku.code, oxidant: d.oxidant, totalG: d.totalG
+    });
+  }
+  function rankReason(rank, ctx, cand) {
+    const d = state.diag, sku = cand.sku, tone = TONE_BY_ID[sku.toneId], lv = sku.level;
+    if (ctx.noLighter) {
+      if (rank === 1) return '13레벨보다 더 밝은 VENEL 제품은 없어요 · 13레벨 유지 톤 보정 ' + sku.code + ' (' + tone.toneCode + ' ' + tone.name + ') — 어두운 레벨로 내리지 않고 톤만 보정해요';
+      return '13레벨 유지 톤 보정 대안 · ' + sku.code + ' (' + tone.toneCode + ' ' + tone.name + ') — 1순위 톤이 안 맞을 때 바꿔볼 수 있어요';
+    }
+    if (rank === 1) {
+      const srcTxt = d.tgt.source === 'designer' ? '디자이너 선택값 최우선' : d.tgt.source === 'photo' ? '사진 분석값 기준' : '기본값';
+      const famTxt = ctx.fam.label + '(' + ctx.fam.code + ')';
+      // v3.2: 방향(톤업/톤다운)과 목표 레벨이 반대면 '출시 N호로 가장 근접'이라 안내하지 않음
+      const dirReversed = (ctx.dir === 'up' && ctx.desired <= ctx.curLevel) || (ctx.dir === 'down' && ctx.desired > ctx.curLevel);
+      let s;
+      if (cand.forced) s = srcTxt + ' · 도감에서 직접 고른 ' + sku.code;
+      else {
+        s = srcTxt + ' · ' + ctx.desired + '레벨 × ' + famTxt;
+        if (lv !== ctx.desired) {
+          if (dirReversed) s += ' → ' + (ctx.dir === 'up' ? '톤업' : '톤다운') + ' 방향이라 ' + lv + '호로 추천';
+          else s += ' → ' + famTxt + ' 출시 ' + lv + '호로 가장 근접';
+        }
+        else s += ' → ' + sku.code + ' 정확 매칭';
+      }
+      if (ctx.dir === 'up') s += ' · 현재 ' + ctx.curLevel + '레벨에서 +' + Math.max(0, lv - ctx.curLevel) + '레벨 톤업';
+      else if (ctx.dir === 'down') s += ' · 현재 ' + ctx.curLevel + '레벨에서 ' + (lv === ctx.curLevel ? '같은 레벨 유지' : '-' + (ctx.curLevel - lv) + '레벨 톤다운');
+      else if (ctx.isRoot) s += ' · 자란 뿌리 ' + ctx.curLevel + '레벨 → 목표 ' + lv + '호';
+      if (ctx.adjUsed) s += ' · 선택 계열에 맞는 호수가 없어 인접 톤에서 골랐어요';
+      return s;
+    }
+    let s;
+    if (cand.famId !== ctx.famId) s = '인접 톤 대안 · ' + lv + '레벨 ' + tone.toneCode + ' ' + tone.name;
+    else if (lv !== ctx.desired) s = '인접 밝기 대안 · 같은 계열 ' + lv + '호 ' + tone.name;
+    else s = '같은 계열 다른 톤 · ' + lv + '호 ' + tone.name;
+    if (ctx.baseOnly) s += ' (BASE TONE)';
+    s += ' — 1순위가 톤·발색이 안 맞을 때 바꿔볼 수 있어요.';
+    return s;
+  }
+  function renderResult() {
+    const box = $('#diagResult'); if (!box) return;
+    const d = state.diag;
+    if (!d.area || !d.sub) {
+      state.rankPlans = null;
+      box.innerHTML = '<div class="result-empty"><b>STEP 1</b>에서 <b>전체 염색 / 뿌리 염색</b>과 <b>톤업·톤다운 / 원래 색 맞춤·새치 커버</b>를 고르면 1순위·2순위 처방이 여기에 바로 나와요.</div>';
+      return;
+    }
+    const ctx = resolveTargetContext();
+    if (!ctx || !ctx.rank1) { box.innerHTML = ''; return; }
+    const plan1 = planForSku(ctx.rank1.sku, ctx);
+    const plan2 = ctx.rank2 ? planForSku(ctx.rank2.sku, ctx) : null;
+    timer.twoStage = !!plan1.twoStage;
+    state.lastPlan = plan1; state.lastPlanSource = 'diag';
+    state.lastPlans = [plan1, plan2];
+    state.rankPlans = { 1: plan1, 2: plan2 };
+
+    // v3.2: 방향(톤업/톤다운)과 목표 레벨이 반대일 때의 안내 문구
+    const dirReversed = (ctx.dir === 'up' && d.tgt.level <= d.cur.level) || (ctx.dir === 'down' && d.tgt.level > d.cur.level);
+    const dirCallout = ctx.noLighter
+      ? '<div class="callout callout-warn" style="margin:0 0 10px"><span class="c-ico">⚠️</span><div><b class="callout-title">13레벨보다 더 밝은 VENEL 제품은 없어요</b>이미 최고 레벨(13)이라 톤업은 불가능해요. 어두운 레벨로 내리지 않고 13레벨을 유지한 채 톤만 보정하는 <b>13레벨 유지 톤 보정</b>(13-10 인디고 · 13-13 포기 그레이지 · 13-20 모스 그린)을 추천해요. 더 투명하게 밝히고 싶다면 명도 조절제 <b>CL13 클리어</b>를 다른 컬러에 섞는 방법을 참고하세요 (단독 사용 불가 · 권장 혼합 비율 제조사 확인 필요).</div></div>'
+      : dirReversed
+        ? '<div class="callout callout-info" style="margin:0 0 10px"><span class="c-ico">ℹ️</span><div>' + (ctx.dir === 'up'
+            ? '톤업을 골라서 현재보다 밝은 제품만 보여드려요. ' + d.tgt.level + '레벨로 가려면 톤다운을 고르세요.'
+            : '톤다운을 골라서 현재보다 어두운 제품만 보여드려요. ' + d.tgt.level + '레벨로 가려면 톤업을 고르세요.') + '</div></div>'
+        : '';
+    const subLabel = d.sub === 'up' ? '톤업' : d.sub === 'down' ? '톤다운' : d.sub === 'grey' ? '새치 커버' : '원래 색 맞춤';
+    const summary = '<div class="result-summary">' +
+      '<span class="badge badge-plum">' + (ctx.isRoot ? '뿌리 염색' : '전체 염색') + ' · ' + subLabel + '</span>' +
+      '<span class="badge ' + (d.cur.source === 'designer' ? 'badge-ok' : 'badge-info') + '">전(前) ' + d.cur.level + '레벨 · ' + esc((UNDERTONE[d.cur.undertone] || UNDERTONE.neutral).short) + '</span>' +
+      (ctx.noLighter
+        ? '<span class="badge ' + (d.tgt.source === 'designer' ? 'badge-ok' : 'badge-info') + '">후(後) 13레벨 유지 · 톤 보정</span>'
+        : '<span class="badge ' + (d.tgt.source === 'designer' ? 'badge-ok' : 'badge-info') + '">후(後) ' + d.tgt.level + '레벨 · ' + esc(ctx.fam.label) + '</span>') +
+      (d.tgt.source === 'designer'
+        ? '<span class="badge badge-ok">디자이너 선택값 적용 중</span>'
+        : d.tgt.source === 'photo'
+          ? '<span class="badge badge-info">사진 분석값 제안</span>'
+          : '<span class="badge badge-plum">기본값 제안</span>') +
+      '</div>';
+    let h = '<div class="diag-result">' +
+      '<div class="detail-head" style="margin-top:0"><h2>추천 처방</h2><span>1순위 · 2순위 실시간 갱신</span></div>' +
+      summary + dirCallout +
+      '<div class="rank-grid">' +
+        rankCardHTML(plan1, 1, rankReason(1, ctx, ctx.rank1)) +
+        (plan2 ? rankCardHTML(plan2, 2, rankReason(2, ctx, ctx.rank2)) : '') +
+      '</div>' +
+      '<div class="detail-head"><h2>1순위 상세 처방</h2><span>' + esc(plan1.sku.code) + ' · ' + esc(plan1.tone.name) + '</span></div>';
+    h += warningsHTML(plan1);
+    h += planDetailCardHTML(plan1, ctx);
+    h += timerCardHTML(plan1.twoStage, plan1.isGreyCover && d.rootLen === 'long');
+    if (ctx.isRoot) {
+      h += '<section class="card">' +
+        '<div class="card-title"><h3>뿌리 리터치 체크리스트</h3><span class="hint">' + esc(ctx.rootType === 'grey' ? '새치 커버' : ctx.rootType === 'black' ? '검은 뿌리 맞추기' : '탈색모 뿌리') + ' · 신생모 ' + (d.rootLen === 'long' ? '2cm 초과' : '1~2cm') + '</span></div>' +
+        '<div class="checklist">' + plan1.rootChecklist.map(function (t, i) { return '<div class="check-item"><span class="n">' + (i + 1) + '</span><span>' + t + '</span></div>'; }).join('') + '</div>' +
+        '<div style="margin-top:10px"><span class="badge badge-check">도포 순서: 현장 참고 / 제조사·원장님 확인 필요</span></div>' +
+        '<p class="fine-print">색상표 기준 : 자란 뿌리(신생모) ' + plan1.currentLevel + '레벨 기준으로 계산 · 기염색 기장 ' + d.lengthLevel + '레벨은 색 맞추기 참고용이에요.</p>' +
+        '</section>';
+    }
+    const pig = plan1.tone.pigments || {};
+    const pigHTML = Object.keys(pig).length
+      ? '<section class="card"><div class="card-title"><h3>색소 분포</h3><span class="hint">참고 그래프 기준' + (plan1.tone.approx ? ' · 일부 근사치' : '') + '</span></div>' + stackbarHTML(pig, true) + legendHTML(pig) + '</section>'
+      : '';
+    const turb = Object.keys(pig).length ? turbidity(pig) : null;
+    const turbHTML = turb
+      ? '<div class="callout callout-' + (turb.level === 'high' ? 'danger' : 'warn') + '" style="margin-top:12px"><span class="c-ico">🌀</span><div><b class="callout-title">탁색 경고' + (turb.level === 'high' ? '' : ' · 주의') + '</b>' + esc(turb.text) + '</div></div>'
+      : '';
+    h += zonesHTML(plan1);
+    h += pigHTML;
+    if (pigHTML) h += '<div style="margin-top:0">' + turbHTML + '</div>';
+    h += '<p class="fine-print">※ 실제 발색은 모발 손상도·기염색·산화제 농도·방치 시간에 따라 달라질 수 있어요. 카탈로그에 없는 값은 「제조사 확인 필요」로 표시했어요. · 과거 염색 알레르기 이력자는 사용하지 마세요. · (주)브넬 소비자 상담실 1577-9111</p>';
+    h += '<div class="btn-row" style="margin-top:12px">' +
+      '<button type="button" class="btn btn-primary" data-act="rank-weigh" data-rank="1">🧤 1순위 계량 모드</button>' +
+      '<button type="button" class="btn btn-secondary" data-act="rank-copy" data-rank="1">레시피 복사</button></div>' +
+      '<div class="btn-row" style="margin-top:10px">' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-act="diag-reset">처음부터 다시</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-tab="mix">믹스 계산기로 →</button></div>';
+    h += '</div>';
+    box.innerHTML = h;
+    updateTimerUI();
+  }
+  function renderDiagDynamic() {
+    renderSub();
+    renderRootExtra();
+    renderDesignerCols();
+    renderResult();
+  }
+  function refreshAll() {
+    renderDiagDynamic();
     updatePhotoUI('current');
     updatePhotoUI('target');
+    renderDiagBanners();
   }
-  function renderProHair() {
-    const box = $('#proHair'); if (!box) return;
-    const h = state.pro.hair;
-    box.innerHTML = '<section class="card" style="margin-top:14px">' +
-      '<div class="card-title"><h3>모발 상태</h3><span class="hint">사진 분석값 자동 반영 · 직접 수정 가능</span></div>' +
-      levelScaleHTML('pro-level', h.level) +
-      '<div class="level-readout"><b>' + h.level + '레벨</b><span>' + esc(LEVEL_DESC[h.level] || '') + ' · ' + esc(UNDERTONE[h.undertone].label) + '</span></div>' +
-      '<div style="margin-top:14px"><div class="card-title"><h3 style="font-size:14px">모발 이력</h3></div><div class="chip-row">' +
-      Object.keys(HISTORY).map(function (k) { return '<button type="button" class="chip' + (h.history === k ? ' is-active' : '') + '" data-act="pro-history" data-v="' + k + '">' + esc(HISTORY[k].sub) + '</button>'; }).join('') + '</div></div>' +
-      '<div style="margin-top:14px"><div class="card-title"><h3 style="font-size:14px">언더톤</h3></div><div class="chip-row">' +
-      Object.keys(UNDERTONE).map(function (k) { return '<button type="button" class="chip' + (h.undertone === k ? ' is-active' : '') + '" data-act="pro-undertone" data-v="' + k + '">' + esc(UNDERTONE[k].label) + '</button>'; }).join('') + '</div></div>' +
-      '<div style="margin-top:14px"><div class="card-title"><h3 style="font-size:14px">새치 비율</h3></div><div class="chip-row">' +
-      Object.keys(GREY).map(function (k) { return '<button type="button" class="chip' + (h.grey === k ? ' is-active' : '') + '" data-act="pro-grey" data-v="' + k + '">' + esc(GREY[k].label) + ' <small>' + GREY[k].sub + '</small></button>'; }).join('') + '</div></div>' +
-      '</section>';
-  }
-  function renderProTarget() {
-    const box = $('#proTarget'); if (!box) return;
-    const t = state.pro.target;
-    let h = '<section class="card" style="margin-top:14px"><div class="card-title"><h3>목표 컬러</h3>' +
-      (t.mode === 'photo' ? '<span class="badge badge-info">사진 매칭</span>' : '<span class="hint">프리셋 또는 69호수에서 선택</span>') + '</div>';
-    if (t.mode === 'photo' && t.sku) {
-      const s = SKU_BY[t.sku], tone = TONE_BY_ID[s.toneId];
-      h += '<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">' +
-        '<div style="flex:0 0 132px">' + swatchHTML(s.code, { label: '' }) + '</div>' +
-        '<div><b style="font-size:16px">' + esc(s.code) + ' · ' + esc(tone.name) + '</b>' +
-        '<div style="font-size:12px;color:var(--ink-3);margin-top:2px">사진과 가장 가까운 VENEL 스와치' + (t.match != null ? ' · 일치도 ' + Math.round(t.match) + '%' : '') + '</div>' +
-        '<button type="button" class="link-btn" data-act="pro-manual-target">직접 고르기로 전환</button></div></div>';
-      h += '<p class="fine-print" style="margin-top:0">사진 매칭은 스와치 대표 색과의 색차(ΔE) 기준이에요. 조명·모니터에 따라 달라질 수 있어요.</p></section>';
-      box.innerHTML = h;
-      return;
-    }
-    h += pickerHTML('pro', state.pro.pickLine, state.pro.pickTone, t.sku) + '</section>';
-    box.innerHTML = h;
-  }
-  function buildProPlan() {
-    const p = state.pro;
-    const skuCode = p.target.sku;
-    if (!skuCode) return null;
-    const sku = SKU_BY[skuCode], tone = TONE_BY_ID[sku.toneId];
-    const basePlan = buildPlan({
-      mode: 'pro', area: 'full', level: p.hair.level, history: p.hair.history, grey: p.hair.grey,
-      undertone: p.hair.undertone, skuCode: skuCode, oxidant: p.oxidant, totalG: p.totalG
-    });
-    // 참고 배합 (v1 휴리스틱 — 제조사 확인 필요 배지)
-    const parts = [{ code: skuCode, pct: 100 }];
-    let refMix = false;
-    let basePct = 0, adjPct = 0, baseCode = null, adjCode = null;
-    const reqLevel = sku.level != null ? sku.level : 9;
-    if (sku.line !== 'base') {
-      if (p.hair.grey === 'high') basePct = 50; else if (p.hair.grey === 'low') basePct = 20;
-      if (basePct) {
-        const partner = TONE_BY_ID[tone.partnerBase || 'B-NB'];
-        baseCode = pickShadeCode(partner.id, Math.min(reqLevel, 9));
-        if (baseCode === skuCode) { basePct = 0; baseCode = null; }
-      }
-      const ut = UNDERTONE[p.hair.undertone];
-      if (tone.neutralize && ut && ut.adj) {
-        adjPct = ut.pct;
-        if (basePct && adjPct > 10) adjPct = 10;
-        adjCode = pickShadeCode(ut.adj, Math.min(reqLevel, 9));
-        if (adjCode === skuCode || adjCode === baseCode) { adjPct = 0; adjCode = null; }
-      }
-    } else if (tone.neutralize && p.hair.undertone !== 'neutral' && p.hair.grey !== 'high') {
-      const ut = UNDERTONE[p.hair.undertone];
-      if (ut && ut.adj) {
-        adjPct = ut.pct;
-        adjCode = pickShadeCode(ut.adj, Math.min(reqLevel, 9));
-        if (adjCode === skuCode) { adjPct = 0; adjCode = null; }
-      }
-    }
-    if (basePct || adjPct) {
-      refMix = true;
-      const mainPct = 100 - basePct - adjPct;
-      parts[0].pct = mainPct;
-      if (basePct) parts.push({ code: baseCode, pct: basePct, role: '새치 베이스 보강' });
-      if (adjPct) parts.push({ code: adjCode, pct: adjPct, role: '보색 중화' });
-    }
-    const pig = refMix ? blendPigmentsFromCodes(parts) : (tone.pigments || {});
-    const turb = turbidity(pig);
-
-    // 부위별(뿌리/중간/끝) 분리
-    const zones = [];
-    zones.push({
-      name: '뿌리 · 신생모', badge: '1순위', main: skuCode,
-      tip: '두피에서 1cm 띄워 도포 · 체온으로 먼저 발색돼요.'
-    });
-    zones.push({
-      name: '중간 · 기염색', badge: '2순위', main: skuCode,
-      tip: '뿌리 도포 후 남은 시간에 맞춰 · 경계선 겹침 금지(띠 방지).'
-    });
-    let endCode = skuCode, endNote = '';
-    if (p.hair.level > reqLevel) {
-      endCode = pickShadeCode(tone.id, Math.min(p.hair.level, reqLevel + 1));
-      endNote = '끝은 이미 목표보다 밝아요 — 같은 톤 ' + endCode + '로 톤다운.';
-    } else if (p.hair.level < reqLevel) {
-      endNote = '끝은 목표보다 어두워요 — 같은 처방으로 마지막에 도포. 도포 시간 차이는 제조사 확인 필요.';
+  function setArea(v) {
+    const d = state.diag;
+    d.area = v; d.sub = null;
+    if (v === 'root') {
+      if (!d.cur.source) { d.cur.level = 4; d.cur.undertone = 'neutral'; d.cur.family = 'NB'; }
+      if (!d.tgt.source) { d.tgt.level = d.lengthLevel; d.tgt.family = 'NB'; }
+      d.tgt.forcedCode = null;
     } else {
-      endNote = '끝도 같은 처방으로 마지막에 도포.';
+      if (!d.cur.source) { d.cur.level = 6; d.cur.undertone = d.cur.undertone || 'neutral'; d.cur.family = d.cur.family || 'NB'; }
+      if (!d.tgt.source) { d.tgt.level = 8; d.tgt.family = d.tgt.family || 'NB'; }
     }
-    zones.push({ name: '끝 · 기염색 기장', badge: '3순위', main: endCode, tip: endNote });
-
-    return { basePlan: basePlan, parts: parts, refMix: refMix, pig: pig, turb: turb, zones: zones };
+    refreshAll();
   }
-  function renderProResult() {
-    const box = $('#proResult'); if (!box) return;
-    const pro = buildProPlan();
-    if (!pro) {
-      box.innerHTML = '<section class="card" style="margin-top:14px"><div class="card-title"><h3>전문가 처방</h3></div><p class="card-sub">목표 컬러를 고르거나 「원하는 머리」 사진을 올리면 처방을 계산해 드려요.</p></section>';
-      return;
-    }
-    const plan = pro.basePlan;
-    const sku = plan.sku, tone = plan.tone, r = plan.ratioInfo;
-    let h = '<section class="card" style="margin-top:14px">' +
-      '<div class="card-title"><h3>전문가 처방</h3><span class="hint">' + esc(LINES[sku.line].name) + ' · ' + (sku.level != null ? sku.level + '호' : '단일') + '</span></div>' +
-      '<div style="display:flex;gap:12px;align-items:flex-start">' +
-      '<div style="flex:0 0 150px">' + swatchHTML(sku.code, { label: '' }) + '</div>' +
-      '<div style="min-width:0"><b style="font-size:17px">' + esc(sku.code) + ' · ' + esc(tone.name) + '</b>' +
-      '<p style="font-size:12.5px;color:var(--ink-2);margin-top:4px;line-height:1.5">' + esc(tone.hint) + '</p>' +
-      '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' +
-      '<span class="badge badge-plum">비율 ' + (r.known ? esc(r.text) : '제조사 확인 필요') + '</span>' +
-      '<span class="badge ' + (plan.oxidant === '6%' ? 'badge-ok' : 'badge-warn') + '">산화제 ' + esc(plan.oxidant) + '</span>' +
-      '</div></div></div>';
-
-    // 추천 배합
-    const grams = plan.grams;
-    h += '<div class="divider"></div><div class="card-title"><h3 style="font-size:14px">추천 배합</h3>' +
-      (pro.refMix ? '<span class="badge badge-check">참고 배합 · 제조사 확인 필요</span>' : '<span class="hint">단독 처방</span>') + '</div>';
-      if (pro.refMix) {
-      const totalOne = grams.one;
-      let oxTotal = 0, unknown = false;
-      const tubes = pro.parts.map(function (pt) {
-        const s = SKU_BY[pt.code];
-        const ri = skuRatioInfo(s);
-        const g = round1(totalOne * pt.pct / 100);
-        let ox = null;
-        if (ri.known) { ox = round1(g * ri.b / ri.a); oxTotal = round1(oxTotal + ox); } else unknown = true;
-        return { pt: pt, sku: s, ri: ri, g: g, ox: ox };
-      });
-      h += '<div class="tube-table">' + tubes.map(function (t) {
-        return '<div class="tube-row"><span><b>' + esc(t.pt.code) + '</b> ' + esc(t.pt.role || '메인') + ' · ' + t.pt.pct + '%</span>' +
-          '<span><b>' + fmtNum(t.g) + 'g</b> → <span class="ox">2제 ' + (t.ox != null ? fmtNum(t.ox) + 'g' : '확인 필요') + '</span></span></div>';
-      }).join('') + '</div>' +
-        '<p class="rec-total">총 1제 <b>' + fmtNum(totalOne) + 'g</b> + 2제 <b>' + (unknown ? '일부 확인 필요' : fmtNum(oxTotal) + 'g') + '</b> (튜브별 비율 가중 합산)</p>';
+  function setSub(v) {
+    const d = state.diag;
+    d.sub = v;
+    // v3.1: source === 'photo' · 'designer' 값은 보존 — 자동 기본값(또는 designer)만 채움 · 방향(톤업/톤다운) 필터는 추천 계산에서만 적용
+    if (d.area === 'full') {
+      if (!d.tgt.source) {
+        d.tgt.level = v === 'up' ? Math.min(13, d.cur.level + 2) : Math.max(3, d.cur.level - 2);
+        d.tgt.family = d.tgt.family || 'NB';
+      }
     } else {
-      h += '<div class="rec-formula"><span class="rec-pill"><span class="k">1제</span><span class="v">' + esc(sku.code) + '</span><span class="g">' + fmtNum(grams.one) + 'g</span></span><span class="rec-plus">+</span>' +
-        '<span class="rec-pill"><span class="k">2제</span><span class="v">산화제 ' + esc(plan.oxidant) + '</span><span class="g">' + fmtNum(grams.two) + 'g</span></span><span class="rec-plus">=</span>' +
-        '<span class="rec-pill"><span class="k">총량</span><span class="v">' + fmtNum(grams.total) + 'g</span></span></div>';
+      if (!d.tgt.source) d.tgt.level = d.lengthLevel;
+      if (!d.cur.source) d.cur.level = 4;
     }
-    if (grams.assumed) h += '<p class="fine-print">※ 이 컬러는 카탈로그에 배합 비율 표기가 없어 <b>1:1 임시 적용</b>했어요 (제조사 확인 필요).</p>';
-
-    // 색소 분포 + 탁색 경고
-    const hasPig = Object.keys(pro.pig || {}).length > 0;
-    if (hasPig) {
-      h += '<div class="divider"></div><div class="card-title"><h3 style="font-size:14px">색소 분포</h3><span class="hint">참고 그래프 기준</span></div>' +
-        stackbarHTML(pro.pig, true) + legendHTML(pro.pig);
-    }
-    if (pro.turb) {
-      h += '<div class="callout callout-' + (pro.turb.level === 'high' ? 'danger' : 'warn') + '" style="margin-top:10px"><span class="c-ico">🌀</span><div><b class="callout-title">탁색 경고' + (pro.turb.level === 'high' ? '' : ' · 주의') + '</b>' + esc(pro.turb.text) + '</div></div>';
-    }
-
-    // 부위별 분리
-    h += '<div class="divider"></div><div class="card-title"><h3 style="font-size:14px">뿌리 · 중간 · 끝 분리</h3><span class="hint">도포 순서</span></div><div class="zone-grid">' +
-      pro.zones.map(function (z) {
-        const zs = SKU_BY[z.main];
-        return '<div class="zone-card"><div class="z-head"><strong>' + esc(z.name) + '</strong><span class="badge badge-plum">' + esc(z.badge) + '</span></div>' +
-          '<div class="z-body"><b>' + esc(z.main) + '</b>' + (zs && zs.level != null ? ' · ' + zs.level + '호' : '') + ' — ' + esc(z.tip) + '</div></div>';
-      }).join('') + '</div>';
-
-    h += '</section>';
-    h += warningsHTML(plan);
-    h += '<div class="btn-row" style="margin-top:12px">' +
-      '<button type="button" class="btn btn-primary" data-act="copy-pro">레시피 복사</button>' +
-      '<button type="button" class="btn btn-secondary" data-act="open-weigh">🧤 계량 모드</button></div>';
-    box.innerHTML = h;
-    state.lastPlan = plan; state.lastPlanSource = 'pro';
+    refreshAll();
+  }
+  function resetPhotos(hard) {
+    ['current', 'target'].forEach(function (side) {
+      const st = photos[side];
+      st.has = false; st.points = []; st.gains = null; st.calibrating = false; st.last = null;
+      st.cands = null; st.activeCand = null; st.undoStack = []; st.pid = 1; st.draggingId = null;
+      if (st.ctx) st.ctx.clearRect(0, 0, st.canvas.width, st.canvas.height);
+      if (st.canvas) st.canvas.hidden = true;
+      const drop = $('#drop-' + side); if (drop) drop.classList.remove('has-photo');
+      const reset = $('#reset-' + side); if (reset) reset.hidden = true;
+      const wb = $('[data-act="photo-white"][data-side="' + side + '"]'); if (wb) wb.classList.remove('is-on');
+    });
   }
 
   /* ---------------------------------------------------------
-     13. 믹스 계산기
+     11. 믹스 계산기
   --------------------------------------------------------- */
   function allSkuOptionsHTML(selected) {
     let h = '<option value="">제품을 선택하세요</option>';
@@ -1294,7 +1782,7 @@
         ln === 'fashion' ? ['CB', 'MB', '10', '11', '12', '13', '20', '55', '60', 'CL13'] :
           ['Smoke', 'BLUE', 'Violet', 'Red', 'Blue Black', 'BLACK']).forEach(function (tid) {
             (SKUS_BY_TONE[tid] || []).forEach(function (s) {
-              if (s.code === 'CL13') return; // CL13은 전용 슬롯
+              if (s.code === 'CL13') return;
               h += '<option value="' + esc(s.code) + '"' + (selected === s.code ? ' selected' : '') + '>' + esc(s.code) + ' · ' + esc(s.name) + (s.level != null ? ' ' + s.level + '호' : '') + '</option>';
             });
           });
@@ -1304,7 +1792,7 @@
   }
   function initMixUI() {
     const box = $('#proMix'); if (!box) return;
-    box.innerHTML = '<section class="card" style="margin-top:14px" id="mixCard">' +
+    box.innerHTML = '<section class="card" id="mixCard">' +
       '<div class="card-title"><h3>믹스 계산기</h3><span class="hint">최대 4종 + CL13 전용 슬롯</span></div>' +
       '<div id="mixSlots"></div>' +
       '<button type="button" class="btn btn-secondary btn-sm btn-block" id="mixAdd" data-act="mix-add" style="margin-top:10px">＋ 제품 추가</button>' +
@@ -1332,10 +1820,8 @@
     const box = $('#mixSlots'); if (!box) return;
     const m = state.mix;
     const active = m.slots.filter(function (s) { return s.code; }).length;
-    // 빈 슬롯은 최소 2개까지 보여주되, 추가 버튼으로 늘림
-    let visible = m.slots;
-    box.innerHTML = visible.map(function (slot, i) {
-      if (i > 0 && i > active && i >= 2) return ''; // 처음엔 2칸만 보이게
+    box.innerHTML = m.slots.map(function (slot, i) {
+      if (i > 0 && i > active && i >= 2) return '';
       const sku = slot.code ? SKU_BY[slot.code] : null;
       const ri = sku ? skuRatioInfo(sku) : null;
       const ox = sku && ri.known ? round1(slot.val * ri.b / ri.a) : null;
@@ -1360,10 +1846,8 @@
       addBtn.disabled = !canMore;
       addBtn.textContent = canMore ? '＋ 제품 추가 (' + active + '/4)' : '4종 모두 담았어요';
     }
-    // CL13 전용 슬롯
     const c13 = $('#cl13Slot'); if (c13) {
-      const on = m.cl13.on; const cl = SKU_BY['CL13'];
-      const ox13 = round1(m.cl13.val * 3);
+      const on = m.cl13.on; const ox13 = round1(m.cl13.val * 3);
       c13.innerHTML = '<div class="cl13-card' + (on ? ' is-on' : '') + '">' +
         '<div class="cl13-head"><div><strong>CL13 클리어13</strong> <span class="badge badge-info">명도 조절제 전용 슬롯</span><div class="mix-meta" style="margin-top:3px">단독 발색 X · 다른 컬러에 섞어 밝기 조절 (13레벨 1:3) · 권장 비율 제조사 확인 필요</div></div>' +
         '<button type="button" class="switch' + (on ? ' is-on' : '') + '" data-act="cl13-toggle" aria-label="CL13 넣기" aria-pressed="' + on + '"></button></div>' +
@@ -1440,7 +1924,6 @@
     if (m.hex) h += '<div class="mix-swatch" style="background:' + swatchGradient(m.hex) + '"><span class="hex-chip">' + m.hex.toUpperCase() + '</span></div>';
     h += '<div class="mix-total" style="margin-top:12px"><span class="big">' + (m.isPct ? '100' : fmtNum(m.oneTotal)) + '<small>' + unit + '</small></span>' +
       '<span class="ratio">1제 합계' + (m.rWeighted ? ' · 가중 비율 1 : ' + fmtNum(m.rWeighted) : '') + '</span></div>';
-    // 튜브별 산화제
     h += '<div class="tube-table">' + m.items.map(function (it, i) {
       const lbl = it.cl13 ? 'CL13' : String.fromCharCode(65 + i);
       const pctTxt = m.isPct ? Math.round(it.pct) + '%' : '';
@@ -1473,7 +1956,6 @@
     m.slots.forEach(function (s, i) { if (s.code && s.val > 0) active.push({ s: s, i: i }); });
     if (m.cl13.on && m.cl13.val > 0) active.push({ cl13: true });
     if (!active.length) { toast('먼저 제품을 담아 주세요'); return; }
-    // 각 튜브의 비율
     let wSum = 0, wrSum = 0, anyUnknown = false;
     const ws = active.map(function (a) {
       const val = a.cl13 ? m.cl13.val : a.s.val;
@@ -1492,19 +1974,15 @@
       if (w.a.cl13) m.cl13.val = g; else w.a.s.val = g;
     });
     renderMixSlots(); renderMix();
-    const segBtns = $$('[data-act="mix-mode"]');
-    segBtns.forEach(function (b) { b.classList.toggle('is-active', b.dataset.v === 'g'); });
-    const chips = $$('[data-act="mix-total-set"]');
-    chips.forEach(function (c) { c.classList.toggle('is-active', Number(c.dataset.v) === totalG); });
+    $$('[data-act="mix-mode"]').forEach(function (b) { b.classList.toggle('is-active', b.dataset.v === 'g'); });
+    $$('[data-act="mix-total-set"]').forEach(function (c) { c.classList.toggle('is-active', Number(c.dataset.v) === totalG); });
     toast('총량 ' + fmtNum(totalG) + 'g으로 역산했어요 · 1제 ' + fmtNum(oneTotal) + 'g' + (anyUnknown ? ' (VIVID 비율은 1:1 임시 적용)' : ''));
   }
   function mixAddSlot() {
     const m = state.mix;
     const active = m.slots.filter(function (s) { return s.code; }).length;
     if (active >= 4) { toast('최대 4종까지 담을 수 있어요'); return; }
-    // 다음 빈 슬롯 보장
     renderMixSlots();
-    const sel = $$('#mixSlots select[data-mix-sku]');
     const idx = Math.min(active, m.slots.length - 1);
     toast('제품을 골라 주세요 (제품 ' + (idx + 1) + ')');
   }
@@ -1521,149 +1999,237 @@
     if (!m.isPct) items.push({ k: '총량', name: '1제 + 2제 합계', g: m.anyUnknown ? null : round1(m.oneTotal + m.oxTotal), total: true });
     return { items: items, totalG: m.isPct ? null : round1(m.oneTotal + (m.anyUnknown ? 0 : m.oxTotal)) };
   }
+  function updateMixSlotMeta(i) {
+    const slot = state.mix.slots[i];
+    const meta = $('[data-mix-meta="' + i + '"]'); if (!meta) return;
+    if (!slot.code) { meta.textContent = '제품을 고르면 색소 성분과 튜브별 산화제가 표시돼요.'; return; }
+    const sku = SKU_BY[slot.code];
+    const ri = skuRatioInfo(sku);
+    const ox = ri.known ? round1(slot.val * ri.b / ri.a) : null;
+    meta.innerHTML = mixSlotMeta(sku, ri, ox, state.mix.mode);
+  }
 
   /* ---------------------------------------------------------
-     14. 사진 스포이드 (전문가 모드)
+     11b. 실전 계산기 2종 — 산화제 농도 · 염색약 레벨 (v3.1 · 믹스 탭 하단)
+     · 낮은 쪽 L, 높은 쪽 H, 목표 T → 낮은 쪽 : 높은 쪽 = (H - T) : (T - L)
+     · 두 입력을 거꾸로 넣어도 자동 판별 · 범위 밖이거나 두 값이 같으면 안내
   --------------------------------------------------------- */
-  function initPhoto(side) {
-    const st = photos[side];
-    st.canvas = $('#cv-' + side);
-    if (!st.canvas) return;
-    st.canvas.width = PHOTO_W; st.canvas.height = PHOTO_H;
-    st.ctx = st.canvas.getContext('2d', { willReadFrequently: true });
-    st.canvas.addEventListener('click', function (e) {
-      const rect = st.canvas.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const nx = clamp((e.clientX - rect.left) / rect.width, 0, 1);
-      const ny = clamp((e.clientY - rect.top) / rect.height, 0, 1);
-      addPhotoPoint(side, nx, ny);
+  const calcState = {
+    ox: { a: 3, b: 6, t: 4.5, total: 100 },
+    lvl: { a: 5, b: 9, t: 7, total: 60 }
+  };
+  const OX_PRESETS = [
+    { label: '3%·6% → 4.5% (100g → 50 + 50)', a: 3, b: 6, t: 4.5, total: 100 },
+    { label: '3%·6% → 5.4% (100g → 20 + 80)', a: 3, b: 6, t: 5.4, total: 100 }
+  ];
+  const LVL_PRESETS = [
+    { label: '5·9레벨 → 7레벨 (60g → 30.0g + 30.0g)', a: 5, b: 9, t: 7, total: 60 },
+    { label: '9·12LV → 11LV (60g → 20.0g + 40.0g)', a: 9, b: 12, t: 11, total: 60 }
+  ];
+  function gcdInt(a, b) { a = Math.abs(a); b = Math.abs(b); while (b) { const t = a % b; a = b; b = t; } return a || 1; }
+  function ratioPairStr(lowPart, highPart) {
+    const p = Math.round(lowPart * 1000), q = Math.round(highPart * 1000);
+    const g = gcdInt(p, q);
+    return (p / g) + ' : ' + (q / g);
+  }
+  function calcBlend(aRaw, bRaw, tRaw, totalRaw) {
+    const vals = [aRaw, bRaw, tRaw, totalRaw];
+    if (vals.some(function (v) { return v === '' || v == null || !isFinite(Number(v)); })) return { error: ' 네 값을 모두 입력해 주세요.' };
+    const a = Number(aRaw), b = Number(bRaw), t = Number(tRaw), total = Number(totalRaw);
+    if (!(total > 0)) return { error: '총량은 0보다 커야 해요.' };
+    if (a === b) return { error: '이 두 개로는 만들 수 없어요' };
+    const low = Math.min(a, b), high = Math.max(a, b);
+    if (!(t > low && t < high)) return { error: '이 두 개로는 만들 수 없어요' };
+    const lowShare = (high - t) / (high - low);
+    const highShare = 1 - lowShare;
+    const lowG = round1(total * lowShare);
+    const highG = round1(total - lowG); // 두 g 합이 정확히 총량과 일치하도록 보정
+    return { ok: true, low: low, high: high, t: t, total: total, lowG: lowG, highG: highG, ratio: ratioPairStr(high - t, t - low) };
+  }
+  function calcErrHTML(r) {
+    return '<div class="calc-err"><span class="badge badge-warn">계산 불가</span><div><b>' + esc(r.error) + '</b>' +
+      (r.error.indexOf('만들 수 없어요') >= 0 ? '<span>목표 값은 두 값 사이에 있어야 해요.</span>' : '') + '</div></div>';
+  }
+  function calcOxResultHTML() {
+    const s = calcState.ox;
+    const r = calcBlend(s.a, s.b, s.t, s.total);
+    if (!r.ok) return calcErrHTML(r);
+    return '<div class="calc-label"><span class="badge badge-ok">질량 보존 기준</span> <b>계산 결과</b></div>' +
+      '<div class="calc-ratio" data-calc-ratio>' + esc(r.ratio) + '</div>' +
+      '<div class="calc-pills"><span class="calc-pill"><b>' + fmtNum(r.low) + '%</b> ' + r.lowG.toFixed(1) + 'g</span><span class="calc-plus">+</span>' +
+        '<span class="calc-pill"><b>' + fmtNum(r.high) + '%</b> ' + r.highG.toFixed(1) + 'g</span></div>' +
+      '<div class="calc-amounts">' + r.lowG.toFixed(1) + 'g + ' + r.highG.toFixed(1) + 'g <small>= ' + fmtNum(r.total) + 'g</small></div>' +
+      '<p class="calc-note">낮은 쪽 <b>' + fmtNum(r.low) + '%</b> · 높은 쪽 <b>' + fmtNum(r.high) + '%</b> · 목표 <b>' + fmtNum(r.t) + '%</b> — (높은 쪽 − 목표) : (목표 − 낮은 쪽) = ' + esc(r.ratio) + '</p>';
+  }
+  function calcLvlResultHTML() {
+    const s = calcState.lvl;
+    const r = calcBlend(s.a, s.b, s.t, s.total);
+    if (!r.ok) return calcErrHTML(r);
+    const rl = ratioFor(r.low), rh = ratioFor(r.high);
+    let oxLine = '';
+    if (rl.b !== rh.b) {
+      const oxL = round1(r.lowG * rl.b / rl.a), oxH = round1(r.highG * rh.b / rh.a);
+      oxLine = '<div class="calc-oxref"><span class="badge badge-info">참고</span><span>참고: 브넬 비율 기준 산화제 합계 — ' +
+        fmtNum(r.low) + 'LV ' + fmtNum(r.lowG) + 'g(1:' + rl.b + ') + ' + fmtNum(r.high) + 'LV ' + fmtNum(r.highG) + 'g(1:' + rh.b + ') = ' + fmtNum(round1(oxL + oxH)) + 'g</span></div>';
+    }
+    return '<div class="calc-label"><span class="badge badge-info">참고</span> <b>시작 비율(참고)</b></div>' +
+      '<div class="calc-ratio" data-calc-ratio>' + esc(r.ratio) + '</div>' +
+      '<div class="calc-pills"><span class="calc-pill"><b>' + fmtNum(r.low) + 'LV</b> ' + r.lowG.toFixed(1) + 'g</span><span class="calc-plus">+</span>' +
+        '<span class="calc-pill"><b>' + fmtNum(r.high) + 'LV</b> ' + r.highG.toFixed(1) + 'g</span></div>' +
+      '<div class="calc-amounts">' + r.lowG.toFixed(1) + 'g + ' + r.highG.toFixed(1) + 'g <small>= ' + fmtNum(r.total) + 'g</small></div>' +
+      oxLine +
+      '<div class="calc-notices">' +
+        '<p class="calc-warn"><b>주의</b> 실제로는 더 어둡게 나올 수 있어요. 같은 브랜드·같은 색감끼리 섞고, 머리 한 가닥에 먼저 테스트하세요. 제조사 비율이 있으면 그쪽이 우선이에요.</p>' +
+        '<p class="calc-note">같은 색감끼리 섞어 주세요.</p>' +
+        '<p class="calc-note">염모제 총량에 산화제는 포함되지 않아요. 산화제 비율은 제품마다 달라요 (브넬 9레벨 이하 1:1, 11레벨 1:2, 13레벨 1:3).</p>' +
+        '<p class="calc-note">12레벨이 탈색력이 센 하이리프트 제품이면 식이 안 맞을 수 있어요.</p>' +
+        '<p class="calc-small-badge">실무 참고용 · 실제 발색은 모질·기염색·제조사 농도에 따라 달라요</p>' +
+      '</div>';
+  }
+  function renderCalcResults() {
+    const ox = $('#calcOxResult'), lv = $('#calcLvlResult'), rt = $('#calcRatioResult');
+    if (ox) ox.innerHTML = calcOxResultHTML();
+    if (lv) lv.innerHTML = calcLvlResultHTML();
+    if (rt) rt.innerHTML = calcRatioResultHTML();
+    [['ox', OX_PRESETS], ['lvl', LVL_PRESETS]].forEach(function (pair) {
+      const kind = pair[0], list = pair[1], st = calcState[kind];
+      $$('[data-act="calc-preset"][data-kind="' + kind + '"]').forEach(function (b) {
+        const p = list[Number(b.dataset.i)];
+        const on = p && Number(st.a) === p.a && Number(st.b) === p.b && Number(st.t) === p.t && Number(st.total) === p.total;
+        b.classList.toggle('is-active', !!on);
+      });
+    });
+    const rv = calcRatio.items.map(function (it) { return Number(it.v); });
+    $$('[data-act="calc-preset"][data-kind="ratio"]').forEach(function (b) {
+      const p = RATIO_PRESETS[Number(b.dataset.i)];
+      const on = p && Number(calcRatio.total) === p.total && p.items.length === rv.length && p.items.every(function (v, i) { return v === rv[i]; });
+      b.classList.toggle('is-active', !!on);
     });
   }
-  function drawCover(ctx, img, cw, ch) {
-    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-    const scale = Math.max(cw / iw, ch / ih);
-    const dw = iw * scale, dh = ih * scale;
-    const dx = -(dw - cw) * 0.5;
-    const dy = dh > ch ? -(dh - ch) * 0.35 : -(dh - ch) * 0.5;
-    ctx.clearRect(0, 0, cw, ch);
-    ctx.drawImage(img, dx, dy, dw, dh);
+  /* 비율 → 그램(g) 계산기 (v3.1 · 3번째 계산기) */
+  const calcRatio = { items: [{ v: 6 }, { v: 4 }], total: 160 };
+  const RATIO_PRESETS = [
+    { label: '6 : 4 (160g → 96.0g + 64.0g)', items: [6, 4], total: 160 },
+    { label: '5 : 3 : 2 (100g → 50.0g + 30.0g + 20.0g)', items: [5, 3, 2], total: 100 }
+  ];
+  function ratioLetter(i) { return String.fromCharCode(65 + i); }
+  function calcRatioBlend() {
+    const items = calcRatio.items;
+    const totalRaw = calcRatio.total;
+    const total = Number(totalRaw);
+    if (totalRaw === '' || totalRaw == null || !isFinite(total)) return { error: '1제 총량을 입력해 주세요.' };
+    if (!(total > 0)) return { error: '1제 총량은 0보다 커야 해요.' };
+    let anyBlank = false, neg = false;
+    const vals = items.map(function (it) {
+      if (it.v === '' || it.v == null || !isFinite(Number(it.v))) anyBlank = true;
+      const n = Number(it.v);
+      if (n < 0) neg = true;
+      return n;
+    });
+    if (anyBlank) return { error: '비율을 모두 입력해 주세요.' };
+    if (neg) return { error: '비율은 0 이상의 숫자여야 해요.' };
+    const sum = vals.reduce(function (a, b) { return a + b; }, 0);
+    if (!(sum > 0)) return { error: '비율이 모두 0이에요. 최소 한 항목에 0보다 큰 비율을 넣어 주세요.' };
+    let lastPos = -1;
+    vals.forEach(function (v, i) { if (v > 0) lastPos = i; });
+    const per = total / sum;
+    const grams = [];
+    let acc = 0;
+    vals.forEach(function (v, i) {
+      let g;
+      if (i === lastPos) g = round1(total - acc);          // 마지막 양수 항목에서 합 보정
+      else { g = round1(v * per); acc = round1(acc + g); }
+      grams.push(g);
+    });
+    return { ok: true, sum: sum, per: per, grams: grams, total: total, vals: vals, lastPos: lastPos };
   }
-  function loadPhotoTo(side, file) {
-    if (!file) return;
-    if (file.type && file.type.indexOf('image/') !== 0) { toast('이미지 파일(JPG·PNG 등)만 올릴 수 있어요'); return; }
-    const st = photos[side];
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = function () {
-      drawCover(st.ctx, img, PHOTO_W, PHOTO_H);
-      URL.revokeObjectURL(url);
-      st.has = true; st.points = []; st.gains = null; st.calibrating = false;
-      st.canvas.hidden = false;
-      $('#drop-' + side).classList.add('has-photo');
-      $('#reset-' + side).hidden = false;
-      addPhotoPoint(side, 0.5, 0.3);
-      toast(side === 'current' ? '현재 머리 사진을 읽었어요 · 다른 부위를 탭해 평균 내세요' : '원하는 머리 사진을 읽었어요');
-    };
-    img.onerror = function () { URL.revokeObjectURL(url); toast('사진을 불러오지 못했어요. 다른 사진을 선택해 주세요.'); };
-    img.src = url;
+  function calcRatioResultHTML() {
+    const r = calcRatioBlend();
+    if (!r.ok) return '<div class="calc-err"><span class="badge badge-warn">계산 불가</span><div><b>' + esc(r.error) + '</b></div></div>';
+    const sumG = round1(r.grams.reduce(function (a, b) { return a + b; }, 0));
+    return '<div class="calc-label"><span class="badge badge-ok">1제 총량 기준</span> <b>비율 → 그램(g)</b></div>' +
+      '<div class="ratio-rows">' + r.grams.map(function (g, i) {
+        return '<div class="ratio-row' + (r.vals[i] === 0 ? ' is-zero' : '') + '"><span class="rr-k">' + ratioLetter(i) + '</span><span class="rr-v">' + g.toFixed(1) + 'g</span>' +
+          '<span class="rr-bar"><i style="width:' + (r.sum > 0 ? (r.vals[i] / r.sum * 100).toFixed(1) : 0) + '%"></i></span></div>';
+      }).join('') + '</div>' +
+      '<div class="calc-amounts">' + r.grams.map(function (g) { return g.toFixed(1) + 'g'; }).join(' + ') + ' <small>= ' + sumG.toFixed(1) + 'g</small></div>' +
+      '<p class="calc-note">비율 합 <b>' + fmtNum(r.sum) + '</b> · 1몫 <b>' + r.per.toFixed(1) + 'g</b> · 반올림 오차는 마지막 양수 항목에서 보정</p>' +
+      '<p class="calc-warn" style="margin-top:6px"><b>안내</b> 산화제 미포함(1제 총량 기준) — 염모제 1제의 총량만 비율대로 나눠요. 산화제는 제품 비율대로 따로 계량하세요.</p>';
   }
-  function sampleRGBAt(st, nx, ny) {
-    const cw = st.canvas.width, ch = st.canvas.height;
-    const px = clamp(Math.round(nx * cw), 0, cw - 1);
-    const py = clamp(Math.round(ny * ch), 0, ch - 1);
-    const r = 4;
-    const x0 = Math.max(0, px - r), y0 = Math.max(0, py - r);
-    const w = Math.min(cw, px + r + 1) - x0, h = Math.min(ch, py + r + 1) - y0;
-    const data = st.ctx.getImageData(x0, y0, w, h).data;
-    let R = 0, G = 0, B = 0, n = 0;
-    for (let i = 0; i < data.length; i += 4) { R += data[i]; G += data[i + 1]; B += data[i + 2]; n++; }
-    return [R / n, G / n, B / n];
+  function renderRatioFields() {
+    const box = $('#calcRatioFields'); if (!box) return;
+    box.innerHTML = calcRatio.items.map(function (it, i) {
+      return '<div class="calc-field ratio-field"><span>' + ratioLetter(i) + ' 비율</span><div class="ratio-in">' +
+        '<input type="number" inputmode="decimal" step="any" min="0" data-calc="ratio" data-ratio-idx="' + i + '" value="' + esc(String(it.v)) + '" aria-label="' + ratioLetter(i) + ' 비율">' +
+        (calcRatio.items.length > 2 ? '<button type="button" class="ratio-del" data-act="calc-ratio-del" data-i="' + i + '" aria-label="' + ratioLetter(i) + ' 비율 삭제">✕</button>' : '') +
+        '</div></div>';
+    }).join('') +
+      '<div class="calc-field ratio-field"><span>1제 총량 (g)</span><input type="number" inputmode="decimal" step="any" min="0" data-calc="ratio" data-ratio-total="1" value="' + esc(String(calcRatio.total)) + '" aria-label="1제 총량 (g)"></div>';
+    const addBtn = $('#calcRatioAdd');
+    if (addBtn) addBtn.disabled = calcRatio.items.length >= 8;
   }
-  function correctedRGB(st, nx, ny) {
-    const rgb = sampleRGBAt(st, nx, ny);
-    if (st.gains) {
-      const g = st.gains;
-      return [clamp(rgb[0] * g[0], 0, 255), clamp(rgb[1] * g[1], 0, 255), clamp(rgb[2] * g[2], 0, 255)];
+  function initCalcTools() {
+    const box = $('#mixCalcTools'); if (!box) return;
+    function fields(kind, defs) {
+      return '<div class="calc-grid">' + defs.map(function (d) {
+        return '<label class="calc-field"><span>' + d[1] + '</span><input type="number" inputmode="decimal" step="any" min="0" data-calc="' + kind + '" data-key="' + d[0] + '" value="' + calcState[kind][d[0]] + '" aria-label="' + d[1] + '"></label>';
+      }).join('') + '</div>';
     }
-    return rgb;
-  }
-  function addPhotoPoint(side, nx, ny) {
-    const st = photos[side];
-    if (!st.has) return;
-    if (st.calibrating) {
-      const ref = sampleRGBAt(st, nx, ny);
-      const gains = [245 / Math.max(1, ref[0]), 245 / Math.max(1, ref[1]), 245 / Math.max(1, ref[2])].map(function (v) { return clamp(v, 0.5, 2.2); });
-      st.gains = gains; st.calibrating = false;
-      const btn = $('[data-act="photo-white"][data-side="' + side + '"]');
-      if (btn) btn.classList.remove('is-on');
-      toast('흰 종이 기준으로 화이트밸런스를 맞췄어요');
-      applyPhotoSamples(side);
-      return;
+    function presets(kind, list) {
+      return '<div class="chip-row calc-presets" role="group" aria-label="빠른 프리셋">' + list.map(function (p, i) {
+        return '<button type="button" class="chip calc-preset" data-act="calc-preset" data-kind="' + kind + '" data-i="' + i + '">' + esc(p.label) + '</button>';
+      }).join('') + '</div>';
     }
-    st.points.push({ x: nx, y: ny });
-    if (st.points.length > 5) st.points.shift();
-    applyPhotoSamples(side);
-  }
-  function applyPhotoSamples(side) {
-    const st = photos[side];
-    if (!st.has || !st.points.length) return;
-    let R = 0, G = 0, B = 0;
-    st.points.forEach(function (p) { const c = correctedRGB(st, p.x, p.y); R += c[0]; G += c[1]; B += c[2]; });
-    const n = st.points.length;
-    const rgb = [Math.round(R / n), Math.round(G / n), Math.round(B / n)];
-    const hex = rgbToHex(rgb[0], rgb[1], rgb[2]);
-    const hsl = rgbToHsl(rgb[0], rgb[1], rgb[2]);
-    st.last = { rgb: rgb, hex: hex, hsl: hsl };
-    if (side === 'current') {
-      state.pro.hair.level = estimateLevel(hsl.l);
-      state.pro.hair.undertone = estimateUndertone(hsl);
-      renderProHair(); renderProResult();
-    } else {
-      // 가장 가까운 VENEL 스와치(ΔE)
-      let best = null, bestD = Infinity;
-      SKUS.forEach(function (s) {
-        const d = deltaE(rgb, hexToRgb(s.hex));
-        if (d < bestD) { bestD = d; best = s; }
-      });
-      if (best) {
-        state.pro.target.mode = 'photo';
-        state.pro.target.sku = best.code;
-        state.pro.target.match = clamp(Math.round(100 - bestD * 1.15), 1, 99);
-      }
-      renderProTarget(); renderProResult();
-    }
-    updatePhotoUI(side);
-  }
-  function updatePhotoUI(side) {
-    const st = photos[side];
-    const dots = $('#dots-' + side);
-    if (dots) {
-      dots.innerHTML = st.points.map(function (p, i) {
-        return '<span class="photo-dot" style="left:' + (p.x * 100) + '%;top:' + (p.y * 100) + '%;background:' + (st.last ? st.last.hex : '#fff') + '"></span>';
-      }).join('');
-    }
-    const chip = $('#chip-' + side), rt = $('#rt-' + side);
-    if (!chip || !rt) return;
-    if (!st.has) {
-      chip.style.background = 'var(--bg-2)';
-      rt.innerHTML = side === 'current' ? '사진을 올리면 <b>밝기 레벨</b>과 <b>언더톤</b>을 읽어요.' : '사진을 올리거나 아래에서 <b>VENEL 컬러</b>를 고르세요.';
-      return;
-    }
-    if (!st.last) return;
-    chip.style.background = st.last.hex;
-    const hsl = st.last.hsl;
-    const nPts = st.points.length;
-    if (side === 'current') {
-      rt.innerHTML = '<b>' + nPts + '곳 평균</b> · 밝기 <b>' + state.pro.hair.level + '레벨</b> · ' + esc(UNDERTONE[state.pro.hair.undertone].label) +
-        ' <span style="color:var(--ink-3)">(' + esc(toneWarmthLabel(hsl)) + ')</span>' + (st.gains ? ' · 흰 종이 보정' : '');
-    } else {
-      const s = SKU_BY[state.pro.target.sku];
-      rt.innerHTML = '<b>' + nPts + '곳 평균</b> · 추정 ' + estimateLevel(hsl.l) + '레벨 → <b>' + esc(state.pro.target.sku) + '</b>' + (s ? ' ' + esc(s.name) : '') + (st.gains ? ' · 보정' : '');
-    }
+    box.innerHTML =
+      '<div class="sec-head"><h2>실전 계산기</h2><span class="sub">산화제 농도 · 염색약 레벨 · 비율 → g</span></div>' +
+      '<section class="card calc-card" id="calcOx">' +
+        '<div class="card-title"><h3>산화제 농도 계산기</h3><span class="hint">질량 보존 기준 · 정확한 값</span></div>' +
+        '<p class="calc-desc">가진 산화제 두 개를 섞어 원하는 농도(%)를 만들 때의 비율과 g을 계산해요. 두 값을 거꾸로 넣어도 자동으로 낮은 쪽·높은 쪽을 판별해요.</p>' +
+        fields('ox', [['a', '산화제 A (%)'], ['b', '산화제 B (%)'], ['t', '목표 농도 (%)'], ['total', '총량 (g)']]) +
+        presets('ox', OX_PRESETS) +
+        '<div class="calc-result" id="calcOxResult" aria-live="polite"></div>' +
+        '<details class="calc-src"><summary>출처·근거</summary><ul class="tip-list">' +
+          '<li>섞어도 과산화수소 양은 그대로라 무게로 재면 식대로 농도가 나옵니다.</li>' +
+          '<li><a href="https://www.hairfinder.com/hair4/mix-peroxide-formula.htm" target="_blank" rel="noopener">Hairfinder 산화제 혼합 공식</a> (미용 실무 자료, 논문 아님)</li>' +
+        '</ul></details>' +
+      '</section>' +
+      '<section class="card calc-card" id="calcLvl">' +
+        '<div class="card-title"><h3>염색약 레벨 계산기</h3><span class="hint">레벨만 계산 · 색감 선택 없음</span></div>' +
+        '<p class="calc-desc">염모제 두 개의 레벨을 섞어 목표 레벨을 만들 때의 <b>시작 비율(참고)</b>과 g을 계산해요. 두 값을 거꾸로 넣어도 자동으로 낮은 쪽·높은 쪽을 판별해요.</p>' +
+        fields('lvl', [['a', '염모제 A (레벨)'], ['b', '염모제 B (레벨)'], ['t', '목표 (레벨)'], ['total', '총량 (g)']]) +
+        presets('lvl', LVL_PRESETS) +
+        '<div class="calc-result" id="calcLvlResult" aria-live="polite"></div>' +
+        '<details class="calc-src"><summary>출처·근거</summary><ul class="tip-list">' +
+          '<li>두 레벨을 섞어 정확히 몇 레벨이 나오는지 증명한 논문은 확인되지 않았고 제조사마다 비율이 다릅니다.</li>' +
+          '<li><a href="https://dm.henkel-dam.com/is/content/henkel/IGORA-ROYAL-Mixing-Brochure" target="_blank" rel="noopener">슈바츠코프 IGORA ROYAL 혼합 안내서</a> (p.3: 4-46+6-46 1:1=5-46)</li>' +
+          '<li><a href="https://cdn.shopify.com/s/files/1/0594/1257/8478/files/Surface-Hair-Color-Chart-Level10-Updated-Web.pdf" target="_blank" rel="noopener">Surface 컬러차트</a> (8레벨 = 9LV 2 : 7LV 1)</li>' +
+          '<li><a href="https://library.scconline.org/v036n01/36" target="_blank" rel="noopener">Brown 외, 화장품화학회지 36권</a> (염료 농도가 발색 진하기를 크게 좌우)</li>' +
+          '<li><a href="https://www1.happycampus.com/paper-doc/31904010" target="_blank" rel="noopener">엄슬기 외, 2019 (초록 확인)</a> (색상표와 다르게 나온 사례·검은 모발 변별 제한)</li>' +
+          '<li><a href="https://dm.henkel-dam.com/is/content/henkel/GB_IG_Royal_TechnicalManual_0326_053918_X" target="_blank" rel="noopener">슈바츠코프 12번대 기술 매뉴얼</a> (하이리프트는 6~8레벨 모발용)</li>' +
+          '<li class="calc-src-demi"><b>데미 공식 자료 참고</b> — <a href="https://www.demi.nicca.co.jp/toiroction/recipe.html" target="_blank" rel="noopener">데미 트와록션 공식 레시피</a> (같은 색감 8+10LV 혼합 · 산화제 6%+3% 1:1=4.5%)</li>' +
+          '<li><a href="https://www.demi.nicca.co.jp/toiroction/product.html" target="_blank" rel="noopener">데미 트와록션 제품 안내</a> (10LV↓ 1:1, 12LV 1:2, 14LV 1:3)</li>' +
+          '<li><a href="https://www.beautygarage.jp/medias/sys_master/images/h79/h75/13591564517406.pdf" target="_blank" rel="noopener">무코타 배합표</a> (6%+1.5% 2:1=4.5%, 1:2=3%)</li>' +
+          '<li><a href="https://www.b-exgroup.com/throw/wordpress/wp-content/themes/throw-theme/assets/pdf/basic.pdf" target="_blank" rel="noopener">b-ex 염색 교재 p.5</a> (저레벨일수록 염료가 많아 어두운 쪽으로 기울 수 있음)</li>' +
+        '</ul></details>' +
+      '</section>' +
+      '<section class="card calc-card" id="calcRatio">' +
+        '<div class="card-title"><h3>비율 → 그램(g) 계산기</h3><span class="hint">1제 총량을 비율대로 나누기</span></div>' +
+        '<p class="calc-desc">비율(A : B …)과 1제 총량(g)을 넣으면 항목별 g을 바로 계산해요. <b>+ 항목 추가</b>로 3종 이상(예: 5 : 3 : 2)도 나눌 수 있어요.</p>' +
+        '<div class="calc-grid calc-ratio-grid" id="calcRatioFields"></div>' +
+        '<button type="button" class="btn btn-secondary btn-sm calc-add-btn" id="calcRatioAdd" data-act="calc-ratio-add">+ 항목 추가</button>' +
+        presets('ratio', RATIO_PRESETS) +
+        '<div class="calc-result" id="calcRatioResult" aria-live="polite"></div>' +
+        '<details class="calc-src"><summary>출처·근거</summary><ul class="tip-list">' +
+          '<li>비율의 합으로 1제 총량을 나누는 비례 배분이에요. 반올림 오차는 마지막 양수 항목에서 보정해 합계가 총량과 정확히 같아지게 해요.</li>' +
+          '<li>산화제 미포함(1제 총량 기준) — 산화제는 제품 비율대로 따로 계량해요.</li>' +
+        '</ul></details>' +
+      '</section>';
+    renderRatioFields();
+    renderCalcResults();
   }
 
   /* ---------------------------------------------------------
-     15. 도감
+     12. 도감
   --------------------------------------------------------- */
   function renderAtlas() {
     const a = state.atlas;
@@ -1700,9 +2266,7 @@
   }
   function codeExplain(sku) {
     const tone = TONE_BY_ID[sku.toneId];
-    if (sku.line === 'base') {
-      return '명도 ' + sku.level + ' · ' + tone.name + ' (' + tone.toneCode + ') — BASE TONE';
-    }
+    if (sku.line === 'base') return '명도 ' + sku.level + ' · ' + tone.name + ' (' + tone.toneCode + ') — BASE TONE';
     if (sku.line === 'fashion') {
       if (sku.code === 'CL13') return '클리어13 — 모발을 밝혀주는 명도 조절제 (단독 타겟 불가)';
       return '명도 ' + sku.level + ' · ' + tone.name + ' (' + tone.toneCode + ')';
@@ -1724,14 +2288,12 @@
         (t.needsCheck ? '<span class="badge badge-check">성분 수치 확인 필요</span>' : '') +
       '</div>' +
       '<p style="font-size:13px;color:var(--ink-2);margin-top:12px;line-height:1.6">' + esc(t.desc || t.hint) + '</p>';
-    // 같은 톤 호수
     h += '<div class="card-title" style="margin-top:16px"><h3 style="font-size:13.5px">' + esc(t.toneCode) + ' 출시 호수</h3><span class="hint">' + t.codes.length + '개</span></div>' +
       '<div class="shade-row">' + t.codes.map(function (c) {
         const cs = SKU_BY[c];
         return '<button type="button" class="shade-pill' + (c === s.code ? ' is-active' : '') + '" data-act="modal-shade" data-code="' + esc(c) + '">' +
           swatchHTML(c, { label: '' }) + '<span>' + (cs.level != null ? (t.isClear ? 'CL13' : cs.level + '호') : c) + '</span></button>';
       }).join('') + '</div>';
-    // 색소
     if (t.pigments && Object.keys(t.pigments).length) {
       h += '<div class="card-title" style="margin-top:16px"><h3 style="font-size:13.5px">색소 분포</h3><span class="hint">참고 그래프 기준' + (t.approx ? ' · 근사치' : '') + '</span></div>' +
         stackbarHTML(t.pigments) + legendHTML(t.pigments);
@@ -1741,7 +2303,7 @@
       ? '<div class="callout callout-info" style="margin-top:16px"><span class="c-ico">ℹ️</span><div>CL13은 명도 조절제라 단독 타깃으로는 쓸 수 없어요. <b>믹스에 담기</b>로 다른 컬러에 섞어 주세요.</div></div>' +
         '<div class="btn-row" style="margin-top:12px"><button type="button" class="btn btn-primary btn-sm" data-act="modal-mix" data-code="CL13">CL13 전용 슬롯에 담기</button></div>'
       : '<div class="btn-row" style="margin-top:16px">' +
-        '<button type="button" class="btn btn-primary btn-sm" data-act="modal-beginner" data-code="' + esc(s.code) + '">이 컬러로 초보 모드</button>' +
+        '<button type="button" class="btn btn-primary btn-sm" data-act="modal-diag" data-code="' + esc(s.code) + '">이 컬러로 진단</button>' +
         '<button type="button" class="btn btn-secondary btn-sm" data-act="modal-mix" data-code="' + esc(s.code) + '">믹스에 담기</button></div>';
     $('#modalBody').innerHTML = h;
     $('#modal').hidden = false;
@@ -1749,7 +2311,6 @@
   }
   function closeModal() { state.pendingBlack = null; $('#modal').hidden = true; document.body.style.overflow = ''; }
 
-  /* VIVID Black 톤업 제한 재확인 팝업 */
   function openVividBlackModal() {
     hideToast();
     $('#modalBody').innerHTML =
@@ -1761,20 +2322,31 @@
       '<button type="button" class="btn btn-primary" data-act="vivid-black-ok">확인했어요</button></div>';
     $('#modal').hidden = false; document.body.style.overflow = 'hidden';
   }
+  function startDiagFromSku(code) {
+    const s = SKU_BY[code]; if (!s) return;
+    const d = state.diag;
+    d.area = 'full';
+    const lv = s.level != null ? s.level : 9;
+    d.tgt.source = 'designer';
+    d.tgt.forcedCode = code;
+    d.tgt.level = lv;
+    d.tgt.family = familyFromTone(s.toneId) || d.tgt.family || 'NB';
+    d.sub = lv > d.cur.level ? 'up' : 'down';
+    switchTab('diag');
+    refreshAll();
+    toast(code + ' 컬러를 원하는 머리로 담았어요');
+  }
   function applyVividBlackOk() {
     const p = state.pendingBlack; state.pendingBlack = null; closeModal();
     if (!p) return;
-    if (p.ctx === 'beginner') { state.beginner.target = p.code; state.beginner.pickTone = 'BLACK'; state.beginner.pickLine = 'vivid'; renderBeginner(); }
-    else if (p.ctx === 'root') { state.root.target = p.code; state.root.pickTone = 'BLACK'; state.root.pickLine = 'vivid'; renderRoot(); }
-    else if (p.ctx === 'pro') { state.pro.target = { mode: 'venel', sku: p.code, match: null }; state.pro.pickTone = 'BLACK'; state.pro.pickLine = 'vivid'; renderProTarget(); renderProResult(); }
-    else if (p.ctx === 'mix') {
-      // 믹스 계산기(제품 슬롯 선택 · 도감 「믹스에 담기」) 공통 — 확인 후에만 슬롯에 반영
+    if (p.ctx === 'diag') { startDiagFromSku(p.code); return; }
+    if (p.ctx === 'mix') {
       let idx = (p.slot != null && state.mix.slots[p.slot]) ? p.slot : state.mix.slots.findIndex(function (s) { return !s.code; });
       if (idx < 0) idx = state.mix.slots.length - 1;
       const slot = state.mix.slots[idx];
       slot.code = p.code;
       if (!(slot.val > 0)) slot.val = state.mix.mode === '%' ? 25 : 20;
-      if (state.tab !== 'pro') switchTab('pro');
+      if (state.tab !== 'mix') switchTab('mix');
       renderMixSlots(); renderMix();
       toast(p.code + '을(를) 믹스에 담았어요');
       return;
@@ -1783,35 +2355,23 @@
   }
 
   /* ---------------------------------------------------------
-     16. 공식 가이드 (하위 화면)
+     13. 공식 가이드 (하위 화면)
   --------------------------------------------------------- */
-  function openGuide(focus) {
+  function openGuide() {
     hideToast();
     renderGuide();
     $('#subscreen-guide').classList.add('is-open');
     document.body.style.overflow = 'hidden';
-    if (focus === 'patch') {
-      setTimeout(function () { const el = $('#patchCard'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 120);
-    }
   }
   function closeGuide() { $('#subscreen-guide').classList.remove('is-open'); document.body.style.overflow = ''; }
   function renderGuide() {
     const body = $('#guideBody'); if (!body) return;
     let h = '';
-    if (allergyBlocked()) h += '<div class="banner banner-danger" style="margin-top:4px"><span>⛔</span><div><strong>절대로 사용하지 마세요</strong>알레르기 이력이 설정돼 있어요. 아래에서 이력을 바꿀 수 있어요.</div></div>';
+    // 안전 고지 (차단하지 않는 참고 안내)
+    h += '<section class="card" style="margin-top:6px"><div class="card-title"><h3>안전 고지</h3><span class="hint">참고용 · 흐름을 막지 않아요</span></div>' +
+      '<div class="callout callout-info"><span class="c-ico">ℹ️</span><div>과거 염색으로 인한 알레르기 증상(붉어짐·가려움·부종)이 있으면 어떤 염색약도 사용하지 마세요. 시술 전 피부 테스트를 권장해요. · (주)브넬 소비자 상담실 1577-9111</div></div>' +
+      '<p class="fine-print">공식 고지 문구는 카탈로그에 기재된 내용이며, 앱 흐름에서는 별도 알레르기 질문으로 진행을 막지 않습니다.</p></section>';
 
-    // 알레르기 이력
-    h += '<section class="card" style="margin-top:6px"><div class="card-title"><h3>알레르기 이력</h3><span class="hint">진행 차단 게이트</span></div>' +
-      '<div class="chip-row">' +
-      '<button type="button" class="chip' + (state.safety.allergy === 'no' ? ' is-active' : '') + '" data-act="guide-safety" data-v="no">이력 없음</button>' +
-      '<button type="button" class="chip' + (state.safety.allergy === 'yes' ? ' is-active' : '') + '" data-act="guide-safety" data-v="yes">이력 있음 · 절대 사용 금지</button>' +
-      '</div>' +
-      '<p class="fine-print">과거 염색으로 인한 알레르기 증상(붉어짐·가려움·부종)이 있으면 어떤 염색약도 사용하면 안 돼요. · (주)브넬 소비자 상담실 1577-9111</p></section>';
-
-    // 패치테스트 계산기
-    h += '<div id="patchCard">' + patchCalcBlockHTML('gpatch') + '</div>';
-
-    // 공식 스펙
     h += '<section class="card"><div class="card-title"><h3>공식 배합 비율 · 사용법</h3><span class="hint">카탈로그 p.04</span></div>' +
       '<table class="official-table"><thead><tr><th>1제 레벨</th><th>9레벨 이하</th><th>11레벨</th><th>13레벨</th></tr></thead>' +
       '<tbody><tr><td>1제 : 2제</td><td><b>1 : 1</b></td><td><b>1 : 2</b></td><td><b>1 : 3</b></td></tr></tbody></table>' +
@@ -1829,7 +2389,6 @@
       '<p class="fine-print">카탈로그 색상표는 OX6(6%) 기준이에요. 3% · 9% 선택 시 결과가 다를 수 있어요. 산화제별 세부 용도·사용 기준은 카탈로그에 표기되어 있지 않아 「제조사 확인 필요」로 표시해요.</p>' +
       '</section>';
 
-    // 색상표 기준 · 코드 풀이
     h += '<section class="card"><div class="card-title"><h3>숫자 코드 읽는 법</h3><span class="hint">예: 11-13</span></div>' +
       '<div class="callout callout-plum"><span class="c-ico">🔢</span><div><b class="callout-title">11-13 → 명도 11 · 포기 그레이지(13)</b>앞의 숫자가 <b>완성 명도(레벨)</b>, 뒤가 <b>색상(톤)</b>이에요. BASE TONE은 앞에 B가 붙어요 (예: B9-NB → 레벨 9 · 브라운).</div></div>' +
       '<div class="divider"></div>' +
@@ -1839,7 +2398,6 @@
       '<li><b>VIVID TONE 색상표</b> — 아주 밝은 틴트 헤어 기준 · 6종 (9-31 스모크 · 9-32 블루 · 9-33 바이올렛 · 9-34 레드 · 9-35 블루블랙 · Black)</li>' +
       '</div></section>';
 
-    // 제조사 확인 필요 목록
     h += '<section class="card"><div class="card-title"><h3>제조사 확인 필요 항목</h3><span class="hint">카탈로그에 없는 값</span></div>' +
       '<ul class="tip-list">' +
       '<li><b>산화제 3% · 9%의 세부 용도 · 사용 기준</b> — 카탈로그는 6% 색상표 기준만 안내</li>' +
@@ -1850,7 +2408,6 @@
       '<li><b>CL13 권장 혼합 비율</b> — 「명도 조절제」 표기만 있음</li>' +
       '</ul></section>';
 
-    // 보색 중화 가이드
     h += '<section class="card"><div class="card-title"><h3>현장 보색 중화 가이드</h3><span class="hint">반대 색을 소량 넣어 잔존기 정리</span></div>' +
       '<div class="zone-grid">' +
       '<div class="zone-card"><div class="z-head"><strong>초록 ↔ 빨강</strong><span class="badge badge-plum">붉은기엔 그린·올리브</span></div><div class="z-body"><b>B-OB · B-MG · MB</b> 계열</div></div>' +
@@ -1858,7 +2415,6 @@
       '<div class="zone-card"><div class="z-head"><strong>보라 ↔ 노랑</strong><span class="badge badge-plum">노란기엔 퍼플</span></div><div class="z-body"><b>12 · 60 · 9-33 Violet</b> 계열</div></div>' +
       '</div><p class="fine-print">보색 배합 비율은 참고 · 제조사 확인 필요.</p></section>';
 
-    // 분포 그래프
     const graphs = { all: 'assets/graphs/graph-all.webp', base: 'assets/graphs/graph-base.webp', fashion: 'assets/graphs/graph-fashion.webp', vivid: 'assets/graphs/graph-vivid.webp' };
     h += '<section class="card"><div class="card-title"><h3>색소 분포 그래프</h3><span class="hint">참고 그래프 · 일부 근사치</span></div>' +
       '<div class="graph-tabs">' + [['all', '전체 23색'], ['base', 'BASE 8'], ['fashion', 'FASHION 9'], ['vivid', 'VIVID 6']].map(function (g) {
@@ -1866,21 +2422,20 @@
       }).join('') + '</div>' +
       '<figure class="graph-view"><img id="guideGraphImg" src="' + graphs[state.guideGraph] + '" alt="VENEL 색소 분포 그래프"></figure></section>';
 
-    // 브랜드 고지
     h += '<section class="card"><div class="card-title"><h3>브랜드 특징 · 안전 고지</h3><span class="hint">카탈로그 p.02 · p.06</span></div>' +
       '<ul class="tip-list">' +
       '<li><b>동양인 붉은기 억제 블루 베이스 처방</b> — 붉고 탁한 언더톤을 억제</li>' +
       '<li><b>보습 컨디셔닝 포뮬러</b> — 꿀 · 솔비톨 · 들장미추출물</li>' +
-      '<li><b>매번 48시간 전 피부 알레르기 테스트(패치테스트) 필수</b> — 과거 염색 알레르기 이력자는 사용 금지</li>' +
+      '<li><b>과거 염색 알레르기 이력자는 사용 금지</b> · 시술 전 피부 테스트 권장</li>' +
       '<li><b>(주)브넬 소비자 상담실 1577-9111</b></li>' +
       '</ul></section>';
 
-    h += '<p class="fine-print" style="text-align:center;margin-top:18px">VENEL COLOR LAB v2.2 · 모든 계산과 사진 분석은 기기(브라우저) 안에서만 처리되며 외부 서버로 전송하지 않습니다.</p>';
+    h += '<p class="fine-print" style="text-align:center;margin-top:18px">VENEL COLOR LAB v3.2 · 모든 계산과 사진 분석은 기기(브라우저) 안에서만 처리되며 외부 서버로 전송하지 않습니다.</p>';
     body.innerHTML = h;
   }
 
   /* ---------------------------------------------------------
-     17. 계량 모드 (저울 앞)
+     14. 계량 모드 (저울 앞)
   --------------------------------------------------------- */
   function planToWeigh(plan) {
     const items = [];
@@ -1888,7 +2443,7 @@
     items.push({ k: k, name: plan.sku.code + (plan.sku.level != null ? ' ' + plan.sku.level + '호' : ''), g: plan.grams.one });
     items.push({ k: '2제', name: '산화제 ' + plan.oxidant + (plan.ratioInfo.known ? ' · ' + plan.ratioInfo.text : ' · 비율 확인 필요'), g: plan.grams.two });
     items.push({ k: '총량', name: '1제 + 2제 합계', g: plan.grams.total, total: true });
-    return { items: items, totalG: plan.grams.total, source: plan.area === 'root' ? '뿌리 리터치 처방' : '방금 처방' };
+    return { items: items, totalG: plan.grams.total, source: plan.area === 'root' ? '뿌리 염색 처방' : '진단 처방' };
   }
   function getWeighRecipe() {
     const mixActive = state.mix.slots.some(function (s) { return s.code && s.val > 0; }) || (state.mix.cl13.on && state.mix.cl13.val > 0);
@@ -1899,10 +2454,9 @@
     if (state.lastPlan) return planToWeigh(state.lastPlan);
     return null;
   }
-  function openWeigh() {
-    if (allergyBlocked()) { toast('알레르기 이력이 있어 사용할 수 없어요'); return; }
-    const rec = getWeighRecipe();
-    if (!rec) { toast('먼저 초보 모드나 믹스 계산기로 처방을 만들어 주세요'); return; }
+  function openWeigh(planOpt) {
+    const rec = planOpt ? planToWeigh(planOpt) : getWeighRecipe();
+    if (!rec) { toast('먼저 진단 처방을 만들거나 믹스 계산기에 제품을 담아 주세요'); return; }
     const totalStep = rec.items.find(function (it) { return it.total; });
     rec.items = rec.items.filter(function (it) { return it.g != null && it.g > 0; });
     if (!rec.items.some(function (it) { return it.total; }) && totalStep && totalStep.g) rec.items.push(totalStep);
@@ -1931,21 +2485,22 @@
           '<span style="display:flex;align-items:center;gap:12px"><span class="ws-g">' + fmtNum(it.g) + '<small>g</small></span><span class="ws-check">✓</span></span></button>';
       }).join('') + '</div>';
     if (allDone) h += '<div class="weigh-done"><div class="big">계량 완료! 🎉</div><p>총 ' + fmtNum(items[totalIdx] ? items[totalIdx].g : cum) + 'g · 바로 도포하세요</p></div>';
-    h += '<div class="weigh-foot">※ 1제 → 2제 순서로 담고, 총량이 맞으면 바로 도포하세요.<br>※ 20분 컬러체크 · 30분 종료 · 매번 48시간 전 패치테스트 필수</div>' +
+    h += '<div class="weigh-foot">※ 1제 → 2제 순서로 담고, 총량이 맞으면 바로 도포하세요.<br>※ 20분 컬러체크 · 30분 종료 · 과거 알레르기 이력자는 사용하지 마세요.</div>' +
       '<div class="weigh-btns"><button type="button" class="btn btn-secondary" data-act="weigh-reset">처음부터</button>' +
       '<button type="button" class="btn btn-primary" data-act="close-weigh">' + (allDone ? '완료 · 닫기' : '닫기') + '</button></div>';
     body.innerHTML = h;
   }
 
   /* ---------------------------------------------------------
-     18. 복사용 텍스트
+     15. 복사용 텍스트
   --------------------------------------------------------- */
   function planCopyText(plan, ctx) {
     const sku = plan.sku, tone = plan.tone, r = plan.ratioInfo;
-    const svc = ctx === 'root' ? '뿌리 리터치 (' + (plan.rootType === 'grey' ? '새치 커버' : plan.rootType === 'black' ? '검은 뿌리 맞추기' : plan.rootType === 'bleach' ? '탈색모 뿌리' : '뿌리 전용') + ' · 신생모 ' + (plan.rootLen === 'long' ? '2cm 초과' : '1~2cm') + ')'
-      : (plan.area === 'root' ? '뿌리만 (리터치)' : '전체 염색');
+    const svc = plan.area === 'root'
+      ? '뿌리 염색 (' + (plan.rootType === 'grey' ? '새치 커버' : plan.rootType === 'black' ? '검은 뿌리 맞추기' : plan.rootType === 'bleach' ? '탈색모 뿌리' : '뿌리 전용') + ' · 신생모 ' + (plan.rootLen === 'long' ? '2cm 초과' : '1~2cm') + ')'
+      : '전체 염색 (' + (state.diag.sub === 'up' ? '톤업' : '톤다운') + ')';
     const L = [];
-    L.push('[VENEL COLOR LAB 초보 처방]');
+    L.push('[VENEL COLOR LAB v3.2 처방]');
     L.push('■ 시술 : ' + svc);
     L.push('■ 현재 모발 : ' + (plan.area === 'root'
       ? (plan.lengthLevel != null
@@ -1963,30 +2518,7 @@
     if (plan.area === 'root') L.push('■ 뿌리 체크 : ' + (plan.rootType === 'grey'
       ? '섹션 4등분 · 뿌리부터 밀착 도포 · 경계선 겹침 금지(띠 방지) · 일반 20~30분 타이머'
       : '섹션 4등분 · 두피 1cm 띄우기 · 경계선 겹침 금지(띠 방지)') + ' · 도포 순서: 현장 참고 / 제조사·원장님 확인 필요');
-    L.push('※ 매번 48시간 전 패치테스트 필수 · 과거 염색 알레르기 이력자 사용 금지');
-    L.push('※ (주)브넬 소비자 상담실 1577-9111');
-    return L.join('\n');
-  }
-  function proCopyText() {
-    const pro = buildProPlan(); if (!pro) return '';
-    const plan = pro.basePlan; const sku = plan.sku, tone = plan.tone, r = plan.ratioInfo;
-    const L = [];
-    L.push('[VENEL COLOR LAB 전문가 처방]');
-    L.push('■ 현재 모발 : ' + plan.currentLevel + '레벨 · ' + HISTORY[plan.history].sub + ' · ' + UNDERTONE[plan.undertone].label + ' · 새치 ' + GREY[plan.grey].sub);
-    L.push('■ 목표 컬러 : ' + sku.code + ' ' + tone.name + (sku.level != null ? ' (' + sku.level + '호)' : '') + ' · ' + LINES[sku.line].name);
-    if (pro.refMix) {
-      L.push('■ 참고 배합 (제조사 확인 필요) : ' + pro.parts.map(function (p) { return SKU_BY[p.code].code + ' ' + p.pct + '%'; }).join(' + '));
-    } else {
-      L.push('■ 추천 배합 : ' + sku.code + ' 단독 (1제 ' + fmtNum(plan.grams.one) + 'g + 2제 산화제 ' + plan.oxidant + ' ' + fmtNum(plan.grams.two) + 'g = 총 ' + fmtNum(plan.grams.total) + 'g)');
-    }
-    if (pro.turb) L.push('■ 탁색 경고 : ' + pro.turb.text);
-    L.push('■ 부위별 : ' + pro.zones.map(function (z) { return z.name + ' — ' + z.main; }).join(' / '));
-    L.push('■ 배합 비율 : ' + (r.known ? r.text + ' (' + r.label + ')' : '제조사 확인 필요'));
-    L.push('■ 방치 : 자연 방치 20~30분 (20분 컬러 체크 → 30분 종료)');
-    if (plan.seniorReasons.length) L.push('■ 확인 필요 : 선배 디자이너 확인 (' + plan.seniorReasons.join(' · ') + ')');
-    if (plan.infeasible && plan.alternative) L.push('■ 1회 시술 대안 : ' + plan.alternative.title + ' — ' + plan.alternative.text);
-    plan.warnings.forEach(function (w) { L.push('■ 주의 : ' + w.title + ' — ' + w.text); });
-    L.push('※ 매번 48시간 전 패치테스트 필수 · (주)브넬 1577-9111');
+    L.push('※ 과거 염색 알레르기 이력자 사용 금지 · (주)브넬 소비자 상담실 1577-9111');
     return L.join('\n');
   }
   function mixCopyText() {
@@ -2002,12 +2534,12 @@
     if (!m.isPct) L.push('■ 2제(산화제) 합계 : ' + (m.anyUnknown ? '일부 확인 필요' : fmtNum(m.oxTotal) + 'g') + ' · 총량 ' + fmtNum(m.oneTotal + (m.anyUnknown ? 0 : m.oxTotal)) + 'g');
     if (m.hex) L.push('■ 예상 색감 : ' + m.hex.toUpperCase());
     if (m.turb) L.push('■ 탁색 경고 : ' + m.turb.text);
-    L.push('※ 튜브별 비율 가중 합산 · 카탈로그에 없는 비율은 제조사 확인 필요 · 매번 48시간 전 패치테스트 필수');
+    L.push('※ 튜브별 비율 가중 합산 · 카탈로그에 없는 비율은 제조사 확인 필요 · 과거 알레르기 이력자 사용 금지');
     return L.join('\n');
   }
 
   /* ---------------------------------------------------------
-     19. 하위 화면 / 모달 / 토스트 제어 + 이벤트
+     16. 탭 · 액션 · 이벤트
   --------------------------------------------------------- */
   function switchTab(tab) {
     state.tab = tab;
@@ -2017,37 +2549,21 @@
       b.classList.toggle('is-active', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    if (tab === 'home') renderHome();
-    if (tab === 'beginner') renderBeginner();
-    if (tab === 'pro') renderPro();
-    if (tab === 'atlas') renderAtlas();
+    if (tab === 'diag') { renderDiagBanners(); refreshAll(); }
+    if (tab === 'mix') { renderMixSlots(); renderMix(); }
+    if (tab === 'atlas') { renderAtlas(); }
     try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) {}
-  }
-  function openMode(mode) {
-    if (allergyBlocked()) {
-      hideToast();
-      $('#modalBody').innerHTML = '<h3 style="font-size:20px;font-weight:800;margin-top:6px">절대로 사용하지 마세요</h3>' +
-        '<div class="callout callout-danger" style="margin-top:12px"><span class="c-ico">⛔</span><div>과거 염색으로 인한 알레르기 이력이 설정돼 있어 처방 계산을 진행할 수 없어요. 이력이 잘못 입력됐다면 <b>공식 가이드</b>에서 바꿀 수 있어요. · 상담실 1577-9111</div></div>' +
-        '<div class="btn-row" style="margin-top:16px"><button type="button" class="btn btn-secondary" data-act="close-modal">닫기</button><button type="button" class="btn btn-primary" data-act="open-guide">가이드에서 바꾸기</button></div>';
-      $('#modal').hidden = false; document.body.style.overflow = 'hidden';
-      return;
-    }
-    if (mode === 'beginner') switchTab('beginner');
-    else if (mode === 'pro') switchTab('pro');
-    else if (mode === 'root') openRoot();
   }
 
   function handleAct(el) {
     const act = el.dataset.act;
-    const b = state.beginner, r = state.root, p = state.pro, m = state.mix;
+    const d = state.diag;
     switch (act) {
-      case 'open-mode': openMode(el.dataset.mode); break;
-      case 'open-guide': closeModal(); openGuide(el.dataset.focus); break;
+      case 'open-guide': closeModal(); openGuide(); break;
       case 'close-guide': closeGuide(); break;
-      case 'close-root': closeRoot(); break;
       case 'close-modal': closeModal(); break;
-      case 'dismiss-night': state.nightDismissed = true; saveLS('venel_v2_night', true); renderHome(); if (state.tab === 'pro') renderPro(); break;
-      case 'open-weigh': openWeigh(); break;
+      case 'dismiss-night': state.nightDismissed = true; saveLS('venel_v2_night', true); renderDiagBanners(); break;
+      case 'open-weigh': openWeigh(null); break;
       case 'close-weigh': closeWeigh(); break;
       case 'weigh-check': {
         const i = Number(el.dataset.i);
@@ -2059,75 +2575,68 @@
       }
       case 'weigh-reset': weigh.done = weigh.items.map(function () { return false; }); renderWeigh(); break;
 
-      /* 초보 */
-      case 'b-allergy':
-        b.allergy = el.dataset.v;
-        state.safety.allergy = el.dataset.v === 'yes' ? 'yes' : 'no';
-        saveLS('venel_v2_safety', state.safety);
-        renderBeginner(); renderHome();
-        break;
-      case 'b-patch':
-        b.patch = el.dataset.v;
-        if (el.dataset.v === 'done') { state.safety.patch = 'done'; saveLS('venel_v2_safety', state.safety); }
-        renderBeginner(); renderHome();
-        break;
-      case 'b-area':
-        if (el.dataset.v === 'root') openRootFromBeginner();
-        else renderBeginner();
-        break;
-      case 'b-level': b.level = Number(el.dataset.v); renderBeginner(); break;
-      case 'b-history': b.history = el.dataset.v; renderBeginner(); break;
-      case 'b-grey': b.grey = el.dataset.v; renderBeginner(); break;
-      case 'b-line': b.pickLine = el.dataset.v; b.pickTone = (TONES.filter(function (t) { return t.line === b.pickLine; })[0] || {}).id || b.pickTone; renderBeginner(); break;
-      case 'b-tone': b.pickTone = el.dataset.v; renderBeginner(); break;
-      case 'b-shade': setBeginnerTarget(el.dataset.code); break;
-      case 'b-next':
-        if (b.step < 4) { b.step++; renderBeginner(); try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) {} }
-        else if (b.target) buildBeginnerResult();
-        break;
-      case 'b-prev': if (b.step > 0) { b.step--; renderBeginner(); } break;
-      case 'b-reset': state.beginner = freshBeginnerState(); timerReset(); timer.twoStage = false; renderBeginner(); break;
-      case 'b-oxid': b.oxidant = el.dataset.v; b.plan = rebuildPlanFromState('beginner'); state.lastPlan = b.plan; state.lastPlanSource = 'beginner'; renderBeginner(); break;
-      case 'b-total': b.totalG = Number(el.dataset.v); b.plan = rebuildPlanFromState('beginner'); state.lastPlan = b.plan; state.lastPlanSource = 'beginner'; renderBeginner(); break;
-      case 'b-to-pro': if (b.target) { p.hair.level = b.level; p.hair.history = b.history; p.hair.grey = b.grey; p.target = { mode: 'venel', sku: b.target, match: null }; const s = SKU_BY[b.target]; p.pickTone = s.toneId; p.pickLine = s.line; switchTab('pro'); } break;
-
-      /* 뿌리 */
-      case 'r-type': r.type = el.dataset.v; if (r.type === 'grey') { r.pickLine = 'base'; r.pickTone = 'B-NB'; } else if (r.type === 'bleach') { r.pickLine = 'fashion'; r.pickTone = '13'; } else { r.pickLine = 'base'; r.pickTone = 'B-NB'; } renderRoot(); break;
-      case 'r-level': r.lengthLevel = Number(el.dataset.v); renderRoot(); break;
-      case 'r-rootlevel': r.rootLevel = Number(el.dataset.v); renderRoot(); break;
-      case 'r-rootlen': r.rootLen = el.dataset.v; renderRoot(); break;
-      case 'r-greyamt': r.greyAmt = el.dataset.v; renderRoot(); break;
-      case 'r-line': r.pickLine = el.dataset.v; r.pickTone = (TONES.filter(function (t) { return t.line === r.pickLine; })[0] || {}).id || r.pickTone; renderRoot(); break;
-      case 'r-tone': r.pickTone = el.dataset.v; renderRoot(); break;
-      case 'r-shade': setRootTarget(el.dataset.code); break;
-      case 'r-next':
-        if (r.step < 4) { r.step++; renderRoot(); const rb = $('#subscreen-root'); if (rb) rb.scrollTop = 0; }
-        else if (r.target) buildRootResult();
-        break;
-      case 'r-prev': if (r.step > 0) { r.step--; renderRoot(); const rb2 = $('#subscreen-root'); if (rb2) rb2.scrollTop = 0; } break;
-      case 'r-reset': state.root = freshRootState(); timerReset(); timer.twoStage = false; renderRoot(); break;
-      case 'r-oxid': r.oxidant = el.dataset.v; r.plan = rebuildPlanFromState('root'); state.lastPlan = r.plan; state.lastPlanSource = 'root'; renderRoot(); break;
-      case 'r-total': r.totalG = Number(el.dataset.v); r.plan = rebuildPlanFromState('root'); state.lastPlan = r.plan; state.lastPlanSource = 'root'; renderRoot(); break;
-      case 'r-to-pro': if (r.target) { p.hair.level = r.rootLevel; p.hair.history = r.type === 'bleach' ? 'bleach' : 'virgin'; p.hair.grey = r.type === 'grey' ? (r.greyAmt === 'high' ? 'high' : 'low') : 'none'; p.target = { mode: 'venel', sku: r.target, match: null }; const rs = SKU_BY[r.target]; p.pickTone = rs.toneId; p.pickLine = rs.line; closeRoot(); switchTab('pro'); } break;
-
-      /* 전문가 */
-      case 'pro-level': p.hair.level = Number(el.dataset.v); renderProHair(); renderProResult(); break;
-      case 'pro-history': p.hair.history = el.dataset.v; renderProHair(); renderProResult(); break;
-      case 'pro-undertone': p.hair.undertone = el.dataset.v; renderProHair(); renderProResult(); break;
-      case 'pro-grey': p.hair.grey = el.dataset.v; renderProHair(); renderProResult(); break;
-      case 'pro-line': p.pickLine = el.dataset.v; p.pickTone = (TONES.filter(function (t) { return t.line === p.pickLine; })[0] || {}).id || p.pickTone; renderProTarget(); break;
-      case 'pro-tone': p.pickTone = el.dataset.v; renderProTarget(); break;
-      case 'pro-shade': {
-        const code = el.dataset.code;
-        if (code === 'Black') { state.pendingBlack = { ctx: 'pro', code: code }; openVividBlackModal(); }
-        else { p.target = { mode: 'venel', sku: code, match: null }; const ps = SKU_BY[code]; p.pickTone = ps.toneId; p.pickLine = ps.line; renderProTarget(); renderProResult(); }
+      /* 진단 */
+      case 'diag-area': setArea(el.dataset.v); break;
+      case 'diag-sub': setSub(el.dataset.v); break;
+      case 'diag-revert': revertToPhoto(el.dataset.side); break;
+      case 'diag-level': {
+        const side = el.dataset.side; const lv = Number(el.dataset.v);
+        if (side === 'current') { d.cur.source = 'designer'; d.cur.level = lv; }
+        else { d.tgt.source = 'designer'; d.tgt.level = lv; d.tgt.forcedCode = null; }
+        refreshAll();
+        toast((side === 'current' ? '현재 머리' : '원하는 머리') + ' ' + lv + '레벨 · 디자이너 선택값 적용');
         break;
       }
-      case 'pro-manual-target': p.target = { mode: 'venel', sku: p.target.sku, match: null }; renderProTarget(); break;
+      case 'diag-family': {
+        const side = el.dataset.side; const fid = el.dataset.v;
+        const fam = FAM_BY[fid]; if (!fam) break;
+        if (side === 'current') {
+          d.cur.source = 'designer'; d.cur.family = fid; d.cur.undertone = fam.undertone;
+        } else {
+          d.tgt.source = 'designer'; d.tgt.family = fid; d.tgt.forcedCode = null;
+        }
+        refreshAll();
+        toast((side === 'current' ? '현재 머리' : '원하는 머리') + ' 색감 · ' + fam.label + '(' + fam.code + ') 적용');
+        break;
+      }
+      case 'diag-history': d.cur.history = el.dataset.v; refreshAll(); break;
+      case 'diag-grey': d.cur.grey = el.dataset.v; refreshAll(); break;
+      case 'diag-root-hist': d.rootHistory = el.dataset.v; refreshAll(); break;
+      case 'diag-rootlen': d.rootLen = el.dataset.v; refreshAll(); break;
+      case 'diag-greyamt': d.greyAmt = el.dataset.v; refreshAll(); break;
+      case 'diag-length': {
+        d.lengthLevel = Number(el.dataset.v);
+        if (!d.tgt.source) d.tgt.level = d.lengthLevel;
+        refreshAll(); break;
+      }
+      case 'diag-oxid': d.oxidant = el.dataset.v; refreshAll(); break;
+      case 'diag-total': d.totalG = Number(el.dataset.v); refreshAll(); break;
+      case 'diag-reset': state.diag = freshDiag(); resetPhotos(); timerReset(); timer.twoStage = false; refreshAll(); toast('진단을 처음부터 다시 시작해요'); break;
+      case 'rank-weigh': {
+        const rank = Number(el.dataset.rank);
+        const p = state.rankPlans && state.rankPlans[rank];
+        if (p) openWeigh(p);
+        break;
+      }
+      case 'rank-copy': {
+        const rank = Number(el.dataset.rank);
+        const p = state.rankPlans && state.rankPlans[rank];
+        if (p) copyText(planCopyText(p, p.area === 'root' ? 'root' : 'diag'), (rank === 1 ? '1순위' : '2순위') + ' 처방을 복사했어요');
+        break;
+      }
+
+      /* 사진 */
       case 'photo-auto': {
         const side = el.dataset.side; const st = photos[side];
         if (!st.has) { toast('먼저 사진을 올려 주세요'); break; }
-        st.points = [{ x: 0.5, y: 0.3 }]; applyPhotoSamples(side); toast('정수리 부근을 샘플했어요');
+        if (st.cands && st.cands.mid) { selectCand(side, 'mid'); toast('중간(기준) 후보를 선택했어요'); }
+        else {
+          pushUndo(st);
+          st.points = [{ id: st.pid++, x: 0.5, y: 0.3, kind: 'manual' }];
+          st.activeCand = null;
+          applyPhotoPoints(side);
+          toast('가운데를 샘플했어요');
+        }
         break;
       }
       case 'photo-white': {
@@ -2139,24 +2648,64 @@
       }
       case 'photo-clear': {
         const side = el.dataset.side; const st = photos[side];
-        st.points = []; updatePhotoUI(side); toast('샘플 점을 비웠어요'); break;
+        if (!st.has) break;
+        pushUndo(st);
+        st.points = []; st.activeCand = null;
+        applyPhotoPoints(side);
+        toast('샘플 점을 비웠어요 — 사진을 탭하거나 후보를 고르세요');
+        break;
+      }
+      case 'photo-undo': undoPhoto(el.dataset.side); break;
+      case 'cand-pick': selectCand(el.dataset.side, el.dataset.cand); break;
+      case 'pt-del': deletePoint(el.dataset.side, Number(el.dataset.id)); break;
+
+      /* 실전 계산기 2종 + 비율 → 그램(g) 계산기 */
+      case 'calc-preset': {
+        const kind = el.dataset.kind; const i = Number(el.dataset.i);
+        if (kind === 'ratio') {
+          const rp = RATIO_PRESETS[i]; if (!rp) break;
+          calcRatio.items = rp.items.map(function (v) { return { v: v }; });
+          calcRatio.total = rp.total;
+          renderRatioFields(); renderCalcResults();
+          toast('예시 값을 넣었어요 · ' + rp.label);
+          break;
+        }
+        const p = (kind === 'ox' ? OX_PRESETS : LVL_PRESETS)[i];
+        if (!p) break;
+        calcState[kind] = { a: p.a, b: p.b, t: p.t, total: p.total };
+        $$('[data-calc="' + kind + '"]').forEach(function (inp) { inp.value = calcState[kind][inp.dataset.key]; });
+        renderCalcResults();
+        toast('예시 값을 넣었어요 · ' + p.label);
+        break;
+      }
+      case 'calc-ratio-add': {
+        if (calcRatio.items.length >= 8) { toast('최대 8항목까지 나눌 수 있어요'); break; }
+        calcRatio.items.push({ v: '' });
+        renderRatioFields(); renderCalcResults();
+        break;
+      }
+      case 'calc-ratio-del': {
+        const i = Number(el.dataset.i);
+        if (calcRatio.items.length <= 2) break;
+        calcRatio.items.splice(i, 1);
+        renderRatioFields(); renderCalcResults();
+        break;
       }
 
       /* 믹스 */
-      case 'mix-mode': m.mode = el.dataset.v; renderMixSlots(); renderMix(); break;
+      case 'mix-mode': state.mix.mode = el.dataset.v; renderMixSlots(); renderMix(); break;
       case 'mix-add': mixAddSlot(); break;
       case 'mix-remove': {
         const i = Number(el.dataset.i);
-        m.slots[i] = { code: '', val: 0 };
-        // 빈 슬롯을 뒤로 정리
-        m.slots.sort(function (x, y) { return (y.code ? 1 : 0) - (x.code ? 1 : 0); });
+        state.mix.slots[i] = { code: '', val: 0 };
+        state.mix.slots.sort(function (x, y) { return (y.code ? 1 : 0) - (x.code ? 1 : 0); });
         renderMixSlots(); renderMix(); break;
       }
-      case 'cl13-toggle': m.cl13.on = !m.cl13.on; if (m.cl13.on && !m.cl13.val) m.cl13.val = 10; renderMixSlots(); renderMix(); break;
+      case 'cl13-toggle': state.mix.cl13.on = !state.mix.cl13.on; if (state.mix.cl13.on && !state.mix.cl13.val) state.mix.cl13.val = 10; renderMixSlots(); renderMix(); break;
       case 'mix-total-set': {
-        m.totalG = Number(el.dataset.v);
-        $$('[data-act="mix-total-set"]').forEach(function (c) { c.classList.toggle('is-active', Number(c.dataset.v) === m.totalG); });
-        const inp = $('#mixTotalInput'); if (inp) inp.value = m.totalG;
+        state.mix.totalG = Number(el.dataset.v);
+        $$('[data-act="mix-total-set"]').forEach(function (c) { c.classList.toggle('is-active', Number(c.dataset.v) === state.mix.totalG); });
+        const inp = $('#mixTotalInput'); if (inp) inp.value = state.mix.totalG;
         break;
       }
       case 'mix-inverse': inverseMix(); break;
@@ -2167,18 +2716,15 @@
       case 'atlas-level': state.atlas.level = el.dataset.v; renderAtlas(); break;
       case 'atlas-open': closeModal(); openSkuModal(el.dataset.code); break;
       case 'modal-shade': closeModal(); openSkuModal(el.dataset.code); break;
-      case 'modal-beginner': {
+      case 'modal-diag': {
         const code = el.dataset.code; closeModal();
-        if (code === 'Black') { state.pendingBlack = { ctx: 'beginner', code: code }; switchTab('beginner'); state.beginner.view = 'wizard'; state.beginner.step = 4; renderBeginner(); openVividBlackModal(); break; }
-        state.beginner.view = 'wizard'; state.beginner.step = 4; state.beginner.target = code;
-        const s = SKU_BY[code]; state.beginner.pickTone = s.toneId; state.beginner.pickLine = s.line;
-        switchTab('beginner'); toast(code + ' 색을 골랐어요 — 초보 모드에서 이어가요');
+        if (code === 'Black') { state.pendingBlack = { ctx: 'diag', code: code }; openVividBlackModal(); break; }
+        startDiagFromSku(code);
         break;
       }
       case 'modal-mix': {
         const code = el.dataset.code; closeModal();
         if (code === 'Black') {
-          // 도감 경로도 VIVID Black 톤업 제한 경고를 반드시 거치게 — 확인 전에는 슬롯에 추가하지 않음
           let idx = state.mix.slots.findIndex(function (s) { return !s.code; });
           if (idx < 0) idx = state.mix.slots.length - 1;
           state.pendingBlack = { ctx: 'mix', code: code, slot: idx };
@@ -2191,19 +2737,12 @@
           if (idx < 0) idx = state.mix.slots.length - 1;
           state.mix.slots[idx] = { code: code, val: 20 };
         }
-        switchTab('pro'); renderMixSlots(); renderMix(); toast(code + '을(를) 믹스에 담았어요');
+        switchTab('mix'); renderMixSlots(); renderMix(); toast(code + '을(를) 믹스에 담았어요');
         break;
       }
       case 'vivid-black-ok': applyVividBlackOk(); break;
 
       /* 가이드 */
-      case 'guide-safety':
-        state.safety.allergy = el.dataset.v; saveLS('venel_v2_safety', state.safety);
-        state.beginner.allergy = el.dataset.v;
-        renderGuide(); renderHome();
-        break;
-      case 'patch-calc': runPatchCalc(el.dataset.target, false); break;
-      case 'patch-quick': runPatchCalc(el.dataset.target, true); break;
       case 'guide-graph': {
         state.guideGraph = el.dataset.g;
         const map = { all: 'assets/graphs/graph-all.webp', base: 'assets/graphs/graph-base.webp', fashion: 'assets/graphs/graph-fashion.webp', vivid: 'assets/graphs/graph-vivid.webp' };
@@ -2216,31 +2755,9 @@
       case 'timer-toggle': timerToggle(); break;
       case 'timer-reset': timerReset(); break;
       case 'gap-set': timer.gapMin = Number(el.dataset.v); timer.fired = {}; renderTimerGapChips(); updateTimerUI(); break;
-
-      /* 복사 */
-      case 'copy-plan': {
-        if (!state.lastPlan) break;
-        copyText(planCopyText(state.lastPlan, el.dataset.ctx === 'root' ? 'root' : 'beginner'), '레시피를 복사했어요');
-        break;
-      }
-      case 'copy-pro': { const t = proCopyText(); if (t) copyText(t, '전문가 처방을 복사했어요'); break; }
     }
   }
-  function renderTimerGapChips() {
-    $$('[data-act="gap-set"]').forEach(function (c) { c.classList.toggle('is-active', Number(c.dataset.v) === timer.gapMin); });
-  }
-  function rebuildPlanFromState(which) {
-    if (which === 'beginner') {
-      const b = state.beginner;
-      return buildPlan({ mode: 'beginner', area: 'full', level: b.level, history: b.history, grey: b.grey, undertone: 'neutral', skuCode: b.target, oxidant: b.oxidant, totalG: b.totalG });
-    }
-    const r = state.root;
-    return buildPlan({ mode: 'root', area: 'root', rootType: r.type, rootLen: r.rootLen, level: r.rootLevel, rootLevel: r.rootLevel, lengthLevel: r.lengthLevel, history: r.type === 'bleach' ? 'bleach' : 'virgin', grey: r.type === 'grey' ? (r.greyAmt === 'high' ? 'high' : 'low') : 'none', undertone: 'neutral', skuCode: r.target, oxidant: r.oxidant, totalG: r.totalG });
-  }
 
-  /* ---------------------------------------------------------
-     20. 이벤트 바인딩
-  --------------------------------------------------------- */
   function bindEvents() {
     document.addEventListener('click', function (e) {
       const tabEl = e.target.closest('[data-tab]');
@@ -2258,10 +2775,7 @@
       if (drop) {
         drop.addEventListener('click', function (ev) {
           if (ev.target.closest('.photo-reset')) return;
-          if (ev.target.closest('canvas') || ev.target.closest('.dots')) {
-            // 캔버스 클릭은 캔버스 자체 핸들러가 처리
-            return;
-          }
+          if (ev.target.closest('canvas') || ev.target.closest('.dots')) return;
           if (!photos[side].has) input.click();
         });
         drop.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); if (!photos[side].has) input.click(); } });
@@ -2271,13 +2785,15 @@
         ev.stopPropagation();
         const st = photos[side];
         st.has = false; st.points = []; st.gains = null; st.calibrating = false; st.last = null;
+        st.cands = null; st.activeCand = null; st.undoStack = []; st.draggingId = null;
         if (st.ctx) st.ctx.clearRect(0, 0, st.canvas.width, st.canvas.height);
         st.canvas.hidden = true;
         drop.classList.remove('has-photo');
         reset.hidden = true;
         const wb = $('[data-act="photo-white"][data-side="' + side + '"]'); if (wb) wb.classList.remove('is-on');
         updatePhotoUI(side);
-        if (side === 'target') { if (state.pro.target.mode === 'photo') { state.pro.target.mode = 'venel'; state.pro.target.match = null; } renderProTarget(); renderProResult(); }
+        if (side === 'current' && state.diag.cur.source === 'photo') { state.diag.cur.source = null; renderDiagDynamic(); }
+        if (side === 'target' && state.diag.tgt.source === 'photo') { state.diag.tgt.source = null; state.diag.tgt.forcedCode = null; renderDiagDynamic(); }
       });
     });
 
@@ -2295,6 +2811,18 @@
       }
     });
     document.addEventListener('input', function (e) {
+      const calcIn = e.target.closest('input[data-calc]');
+      if (calcIn) {
+        const kind = calcIn.dataset.calc;
+        if (kind === 'ratio') {
+          if (calcIn.dataset.ratioTotal) calcRatio.total = calcIn.value;
+          else calcRatio.items[Number(calcIn.dataset.ratioIdx)].v = calcIn.value;
+        } else {
+          calcState[kind][calcIn.dataset.key] = calcIn.value;
+        }
+        renderCalcResults();
+        return;
+      }
       const rng = e.target.closest('input[data-mix-range]');
       const num = e.target.closest('input[data-mix-num]');
       const c13r = e.target.closest('input[data-cl13-range]');
@@ -2320,51 +2848,36 @@
       if (e.key !== 'Escape') return;
       if (!$('#modal').hidden) { closeModal(); return; }
       if ($('#weighOverlay').classList.contains('is-open')) { closeWeigh(); return; }
-      if ($('#subscreen-root').classList.contains('is-open')) { closeRoot(); return; }
       if ($('#subscreen-guide').classList.contains('is-open')) closeGuide();
     });
-    // 시스템 다크모드 변경 감지 → 야간모드 배너 갱신
     try {
       const mq = window.matchMedia('(prefers-color-scheme: dark)');
-      if (mq && mq.addEventListener) mq.addEventListener('change', function () { renderHome(); if (state.tab === 'pro') renderPro(); });
+      if (mq && mq.addEventListener) mq.addEventListener('change', function () { renderDiagBanners(); });
     } catch (e) {}
-  }
-  function updateMixSlotMeta(i) {
-    const slot = state.mix.slots[i];
-    const meta = $('[data-mix-meta="' + i + '"]'); if (!meta) return;
-    if (!slot.code) { meta.textContent = '제품을 고르면 색소 성분과 튜브별 산화제가 표시돼요.'; return; }
-    const sku = SKU_BY[slot.code];
-    const ri = skuRatioInfo(sku);
-    const ox = ri.known ? round1(slot.val * ri.b / ri.a) : null;
-    meta.innerHTML = mixSlotMeta(sku, ri, ox, state.mix.mode);
   }
 
   /* ---------------------------------------------------------
-     21. 초기화
+     17. 초기화
   --------------------------------------------------------- */
   function init() {
-    // 저장된 안전 설정 불러오기
-    const saved = loadLS('venel_v2_safety', null);
-    if (saved) {
-      state.safety.allergy = saved.allergy || null;
-      state.safety.patch = saved.patch || null;
-      if (state.safety.allergy === 'yes') { state.beginner.allergy = 'yes'; }
-      if (state.safety.allergy === 'no') { state.beginner.allergy = 'no'; }
-      if (state.safety.patch === 'done') state.beginner.patch = 'done';
-    }
     if (loadLS('venel_v2_night', false)) state.nightDismissed = true;
     initPhoto('current');
     initPhoto('target');
     initMixUI();
+    initCalcTools();
     bindEvents();
-    renderHome();
-    renderBeginner();
-    renderPro();
+    renderDiagBanners();
+    renderStrip($('#homeStrip'), HOME_STRIP);
+    renderStrip($('#mixStrip'), ['11-13', '13-13', '11-CB', '9-CB', '9-10', '9-31', 'Black', 'CL13']);
+    renderSub();
+    renderRootExtra();
+    renderDesignerCols();
+    renderResult();
+    updatePhotoUI('current');
+    updatePhotoUI('target');
     renderAtlas();
-    updatePhotoUI('current'); updatePhotoUI('target');
     setInterval(function () { if (timer.running) { updateTimerUI(); checkTimerAlerts(); } }, 400);
 
-    // 서비스워커 (외부 전송 없음 · 오프라인 캐시)
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
         try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {}

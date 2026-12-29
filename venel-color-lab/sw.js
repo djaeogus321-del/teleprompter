@@ -1,5 +1,5 @@
-/* VENEL COLOR LAB v2.2 — Service Worker (오프라인 캐시 · 외부 서버 전송 없음) */
-const CACHE = 'venel-color-lab-v2.2-v1';
+/* VENEL COLOR LAB v3.2 — Service Worker (오프라인 캐시 · 외부 서버 전송 없음) */
+const CACHE = 'venel-color-lab-v3.2-v1';
 const CORE = [
   './',
   './index.html',
