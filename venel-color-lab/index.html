@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VENEL COLOR LAB v2.2 — 실물 스와치 69 · 염색 처방</title>
+<meta name="description" content="VENEL 공식 카탈로그 실물 모발 스와치 69호수와 공식 배합 비율로 초보·전문가·뿌리 리터치 처방을 계산합니다. 사진 스포이드, 색소 분포, 탁색 경고, 타이머, 계량 모드까지 — 서버 전송 없이 기기 안에서만.">
+<meta name="theme-color" content="#F6F4F1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="VENEL LAB">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="app">
+
+  <!-- ================= 상단 바 (safe-area 대응) ================= -->
+  <header class="appbar">
+    <div class="appbar-in">
+      <button type="button" class="brand" data-tab="home" aria-label="VENEL COLOR LAB 홈">
+        <span class="brand-mark" aria-hidden="true">V</span>
+        <span class="brand-text"><strong>VENEL</strong><em>COLOR LAB</em></span>
+      </button>
+      <div class="appbar-actions">
+        <button type="button" class="icon-pill" id="patchPill" data-act="open-guide" data-focus="patch">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a5.5 5.5 0 0 1 5.5 5.5v4.2a3.8 3.8 0 0 1-7.6 0V9"/><path d="M7.5 10.5h9M7.5 14h6.5"/></svg>
+          패치테스트
+        </button>
+        <button type="button" class="icon-pill" data-act="open-guide" aria-label="공식 가이드 열기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 5.5A2 2 0 0 1 6.5 3.5H19v15H6.5a2 2 0 0 0-2 2v-15z"/><path d="M8.5 8h6.5M8.5 11.5h4.5"/></svg>
+          가이드
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- ============================================================
+         탭 1 : 홈
+    ============================================================= -->
+    <section id="view-home" class="panel is-active" aria-label="홈">
+
+      <div class="banner-stack" id="homeBanners"></div>
+
+      <div class="hero">
+        <span class="eyebrow">VENEL COLOR LAB</span>
+        <h1>오늘은 어떤 컬러,<br><span class="hl">어떻게</span> 바꿀까요?</h1>
+        <p class="hero-sub">실물 모발 스와치 69개 호수와 공식 배합으로<br>처방·타이머·계량까지 한 번에 정리해 드려요.</p>
+      </div>
+
+      <div class="mode-grid" id="modeGrid">
+        <button type="button" class="mode-card mode-beginner" data-act="open-mode" data-mode="beginner">
+          <span class="mode-top">
+            <span class="mode-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3.2l1.7 4.4 4.4 1.7-4.4 1.7L12 15.4l-1.7-4.4L5.9 9.3l4.4-1.7L12 3.2z"/><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"/></svg>
+            </span>
+            <span class="mode-heading">
+              <strong>초보 모드</strong>
+              <span class="mode-tag">1화면 1질문</span>
+            </span>
+          </span>
+          <em>질문 5개면 끝. 제품 1개 · 산화제 1개 · g · 20분/30분 타이머까지.</em>
+          <span class="mode-go">시작하기 →</span>
+        </button>
+
+        <button type="button" class="mode-card mode-pro" data-act="open-mode" data-mode="pro">
+          <span class="mode-top">
+            <span class="mode-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.6L5.2 18a2 2 0 0 0 1.8 2.9h10a2 2 0 0 0 1.8-2.9L13.5 9.1V3.5"/><path d="M7.8 14.8h8.4"/><circle cx="10.6" cy="17.2" r="1"/></svg>
+            </span>
+            <span class="mode-heading">
+              <strong>전문가 모드</strong>
+              <span class="mode-tag">스포이드 · 믹스</span>
+            </span>
+          </span>
+          <em>사진 스포이드로 현재·목표를 읽고, 색소 분포 · 탁색 경고 · 뿌리/중간/끝 처방까지.</em>
+          <span class="mode-go">열어보기 →</span>
+        </button>
+
+        <button type="button" class="mode-card mode-root" data-act="open-mode" data-mode="root">
+          <span class="mode-top">
+            <span class="mode-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="5.2"/><circle cx="12" cy="9" r="1.6"/><path d="M12 14.2V21M8.5 17.5L12 21l3.5-3.5"/></svg>
+            </span>
+            <span class="mode-heading">
+              <strong>뿌리 리터치</strong>
+              <span class="mode-tag">2단계 타이머</span>
+            </span>
+          </span>
+          <em>새치 커버 · 검은 뿌리 맞추기 · 탈색모 뿌리. 신생모만 또박또박.</em>
+          <span class="mode-go">들어가기 →</span>
+        </button>
+      </div>
+
+      <div class="tool-row" role="group" aria-label="빠른 도구">
+        <button type="button" class="tool-chip" data-act="open-weigh">🧤 계량 모드</button>
+        <button type="button" class="tool-chip" data-act="open-guide" data-focus="patch">🩹 패치테스트 48h</button>
+        <button type="button" class="tool-chip" data-tab="atlas">🎨 스와치 도감</button>
+        <button type="button" class="tool-chip" data-act="open-guide">📖 공식 스펙</button>
+      </div>
+
+      <div class="sec-head">
+        <h2>실물 모발 스와치<span class="sub">공식 카탈로그 크롭</span></h2>
+        <button type="button" class="link-btn" data-tab="atlas">69개 전체 →</button>
+      </div>
+      <div class="strip" id="homeStrip"></div>
+
+      <div class="sec-head"><h2>공식 배합 한눈에</h2></div>
+      <section class="card">
+        <div class="card-title"><h3>1제 : 2제(산화제) 배합 비율</h3><span class="hint">카탈로그 p.04</span></div>
+        <table class="official-table">
+          <thead><tr><th>1제 레벨</th><th>9레벨 이하</th><th>11레벨</th><th>13레벨</th></tr></thead>
+          <tbody><tr><td>1제 : 2제</td><td><b>1 : 1</b></td><td><b>1 : 2</b></td><td><b>1 : 3</b></td></tr></tbody>
+        </table>
+        <div class="divider"></div>
+        <div class="oxid-grid">
+          <div class="oxid-card"><strong>3%</strong><span>세부 용도<br>제조사 확인 필요</span></div>
+          <div class="oxid-card is-chart"><strong>6%</strong><span>색상표 기준<br>(OX6)</span></div>
+          <div class="oxid-card"><strong>9%</strong><span>세부 용도<br>제조사 확인 필요</span></div>
+        </div>
+        <p class="fine-print">자연 방치 20~30분 → 컬러 체크 → 애프터 샴푸 · 매번 48시간 전 패치테스트 필수 · (주)브넬 소비자 상담실 1577-9111</p>
+      </section>
+
+      <footer class="app-footer">
+        <p>실제 발색은 모발 손상도 · 기염색 · 산화제 농도 · 방치 시간에 따라 달라질 수 있습니다.</p>
+        <p>매번 48시간 전 피부 알레르기 테스트(패치테스트) 필수 · 과거 염색 알레르기 이력자 사용 금지.</p>
+        <p class="credit">VENEL COLOR LAB v2.2 · (주)브넬 1577-9111 · 사진 분석은 100% 기기(브라우저) 안에서만 처리</p>
+      </footer>
+    </section>
+
+    <!-- ============================================================
+         탭 2 : 초보 모드
+    ============================================================= -->
+    <section id="view-beginner" class="panel" aria-label="초보 모드">
+      <div id="beginnerTop"></div>
+      <div id="beginnerBody"></div>
+    </section>
+
+    <!-- ============================================================
+         탭 3 : 전문가 모드
+    ============================================================= -->
+    <section id="view-pro" class="panel" aria-label="전문가 모드">
+      <div class="panel-head">
+        <span class="eyebrow">PRO LAB</span>
+        <h1>전문가 모드</h1>
+        <p>사진 스포이드(다점 평균 · 흰 종이 보정)로 현재·목표를 읽고, 색소 분포 · 탁색 경고 · 뿌리/중간/끝 처방 · 믹스 계산기까지.</p>
+      </div>
+
+      <div class="banner-stack" id="proBanners"></div>
+
+      <div class="photo-grid">
+        <article class="photo-card card">
+          <h3><span class="n">1</span>현재 머리</h3>
+          <div class="photo-drop" id="drop-current" role="button" tabindex="0" aria-label="현재 머리 사진 올리기">
+            <input type="file" id="file-current" class="visually-hidden" accept="image/*">
+            <div class="photo-empty">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 17l4.6-4.4 3.2 3 2.6-2.4 4.6 4"/></svg>
+              <strong>사진 올리기</strong>
+              <small>탭해서 선택 · 카메라</small>
+            </div>
+            <canvas id="cv-current" hidden></canvas>
+            <div class="dots" id="dots-current"></div>
+            <button type="button" class="photo-reset" id="reset-current" hidden>다른 사진</button>
+          </div>
+          <div class="photo-tools">
+            <button type="button" class="mini-btn" data-act="photo-auto" data-side="current" aria-label="자동 샘플">자동</button>
+            <button type="button" class="mini-btn" data-act="photo-white" data-side="current" aria-label="흰 종이로 보정">흰종이</button>
+            <button type="button" class="mini-btn" data-act="photo-clear" data-side="current" aria-label="점 비우기">비우기</button>
+          </div>
+          <div class="photo-readout" id="readout-current">
+            <span class="swatch-chip" id="chip-current"></span>
+            <span class="rt" id="rt-current">사진을 올리면 <b>밝기 레벨</b>과 <b>언더톤</b>을 읽어요.</span>
+          </div>
+        </article>
+
+        <article class="photo-card card">
+          <h3><span class="n">2</span>원하는 머리</h3>
+          <div class="photo-drop" id="drop-target" role="button" tabindex="0" aria-label="원하는 머리 사진 올리기">
+            <input type="file" id="file-target" class="visually-hidden" accept="image/*">
+            <div class="photo-empty">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 17l4.6-4.4 3.2 3 2.6-2.4 4.6 4"/></svg>
+              <strong>사진 올리기</strong>
+              <small>원하는 컬러 사진</small>
+            </div>
+            <canvas id="cv-target" hidden></canvas>
+            <div class="dots" id="dots-target"></div>
+            <button type="button" class="photo-reset" id="reset-target" hidden>다른 사진</button>
+          </div>
+          <div class="photo-tools">
+            <button type="button" class="mini-btn" data-act="photo-auto" data-side="target" aria-label="자동 샘플">자동</button>
+            <button type="button" class="mini-btn" data-act="photo-white" data-side="target" aria-label="흰 종이로 보정">흰종이</button>
+            <button type="button" class="mini-btn" data-act="photo-clear" data-side="target" aria-label="점 비우기">비우기</button>
+          </div>
+          <div class="photo-readout" id="readout-target">
+            <span class="swatch-chip" id="chip-target"></span>
+            <span class="rt" id="rt-target">사진을 올리거나 아래에서 <b>VENEL 컬러</b>를 고르세요.</span>
+          </div>
+        </article>
+      </div>
+      <p class="fine-print">모발 부위를 2~5번 탭 → <b>다점 평균</b>으로 읽어요. · 사진은 기기 안에서만 분석(외부 전송 없음). · 「흰종이」를 누르고 사진 속 흰 종이를 탭하면 화이트밸런스를 맞춰요.</p>
+
+      <div id="proHair"></div>
+      <div id="proTarget"></div>
+      <div id="proResult"></div>
+      <div id="proMix"></div>
+    </section>
+
+    <!-- ============================================================
+         탭 4 : 실물 스와치 도감
+    ============================================================= -->
+    <section id="view-atlas" class="panel" aria-label="실물 스와치 도감">
+      <div class="panel-head">
+        <span class="eyebrow">SWATCH ATLAS · 69</span>
+        <h1>실물 스와치 도감</h1>
+        <p>공식 카탈로그에서 잘라낸 실물 모발 스와치 69호수. 카드를 누르면 코드 풀이와 상세가 열려요.</p>
+      </div>
+      <div class="filter-row" id="atlasLines" role="group" aria-label="라인 필터"></div>
+      <div class="chip-scroll" id="atlasLevels" role="group" aria-label="레벨 필터"></div>
+      <div class="atlas-grid" id="atlasGrid"></div>
+    </section>
+
+  </main>
+
+  <!-- ================= 하단 내비게이션 ================= -->
+  <nav class="bottomnav" aria-label="주요 메뉴">
+    <div class="bottomnav-in" role="tablist">
+      <button type="button" class="nav-btn is-active" data-tab="home" role="tab" aria-selected="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19v-8.5z"/><path d="M9.5 20.5v-6h5v6"/></svg>
+        <span>홈</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="beginner" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4l1.6 4.1 4.1 1.6-4.1 1.6L12 14.8l-1.6-4.1L6.3 9.1l4.1-1.6L12 3.4z"/><path d="M18.6 14.8l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z"/></svg>
+        <span>초보</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="pro" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 3.5h5M10.5 3.5v5.6L5.2 18a2 2 0 0 0 1.8 2.9h10a2 2 0 0 0 1.8-2.9L13.5 9.1V3.5"/><path d="M7.8 14.8h8.4"/></svg>
+        <span>전문가</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="atlas" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.6" y="3.6" width="7.2" height="7.2" rx="1.8"/><rect x="13.2" y="3.6" width="7.2" height="7.2" rx="1.8"/><rect x="3.6" y="13.2" width="7.2" height="7.2" rx="1.8"/><rect x="13.2" y="13.2" width="7.2" height="7.2" rx="1.8"/></svg>
+        <span>도감</span>
+      </button>
+    </div>
+  </nav>
+</div>
+
+<!-- ================= 하위 화면 : 뿌리 리터치 모드 ================= -->
+<div class="subscreen" id="subscreen-root" aria-label="뿌리 리터치 모드">
+  <div class="subscreen-bar">
+    <button type="button" class="back-btn" data-act="close-root" aria-label="뒤로">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>
+    </button>
+    <strong>뿌리 리터치 모드</strong>
+  </div>
+  <div class="subscreen-body" id="rootBody"></div>
+</div>
+
+<!-- ================= 하위 화면 : 공식 가이드 ================= -->
+<div class="subscreen" id="subscreen-guide" aria-label="공식 가이드">
+  <div class="subscreen-bar">
+    <button type="button" class="back-btn" data-act="close-guide" aria-label="뒤로">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>
+    </button>
+    <strong>공식 가이드 · 안전</strong>
+  </div>
+  <div class="subscreen-body" id="guideBody"></div>
+</div>
+
+<!-- ================= 계량 모드 (저울 앞 · 다크) ================= -->
+<div class="weigh" id="weighOverlay" role="dialog" aria-modal="true" aria-label="계량 모드">
+  <div class="weigh-head">
+    <strong>계량 모드</strong>
+    <button type="button" class="w-close" data-act="close-weigh" aria-label="닫기">✕</button>
+  </div>
+  <div class="weigh-body" id="weighBody"></div>
+</div>
+
+<!-- ================= 모달 (바텀시트) ================= -->
+<div class="modal" id="modal" hidden>
+  <div class="modal-backdrop" data-act="close-modal"></div>
+  <div class="modal-sheet" role="dialog" aria-modal="true">
+    <div class="modal-grip" aria-hidden="true"></div>
+    <button type="button" class="modal-close" data-act="close-modal" aria-label="닫기">✕</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
